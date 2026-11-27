@@ -174,7 +174,11 @@ export interface Recipe {
     comment?: string;
     /** Categories field in the desktop entry */
     categories?: string;
-    /** Icon field in the desktop entry */
+    /**
+     * Icon for the desktop entry: an icon theme name (e.g.
+     * `utilities-system-monitor`) is written to the Icon field as-is, a path or
+     * url is fetched like `iconPath`
+     */
     icon?: string;
     /** Icon path or url, it will be automaticlly fetched and set as Icon field in the desktop entry */
     iconPath?: string;
@@ -182,6 +186,12 @@ export interface Recipe {
     id?: string;
     /** Environment variables to set before launching the app */
     env?: Record<string, string>;
+    /**
+     * Arguments passed to the app when launched from the desktop entry or the
+     * GUI Run button (e.g. `["--gui"]`). Appended after `cmdArgs`.
+     * Field codes (`%f`, `%F`, `%u`, `%U`) are kept as-is in the desktop entry.
+     */
+    args?: string[];
     /** Terminal field in the desktop entry */
     terminal?: boolean;
   };

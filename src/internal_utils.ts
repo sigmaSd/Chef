@@ -1,6 +1,6 @@
 import * as infer from "@sigmasd/infer";
 import * as path from "@std/path";
-import { expect } from "./utils.ts";
+import { expect, isUrl } from "./utils.ts";
 
 const DEBUG_TIMING = Deno.env.get("CHEF_DEBUG_TIMING") === "1";
 let debugAnchor = 0;
@@ -265,4 +265,37 @@ export async function commandExists(cmd: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+const DESKTOP_FIELD_CODES = new Set(["%f", "%F", "%u", "%U"]);
+
+/** Whether `arg` is a desktop entry field code like `%F` (expanded by the launcher) */
+export function isDesktopFieldCode(arg: string): boolean {
+  return DESKTOP_FIELD_CODES.has(arg);
+}
+
+/**
+ * Quote one argument for a desktop entry `Exec=` line, following the
+ * freedesktop Desktop Entry spec: `%` becomes `%%`, arguments with reserved
+ * characters are double-quoted, and backslashes get the extra string escape.
+ * Field codes are returned unchanged.
+ */
+export function quoteDesktopExecArg(arg: string): string {
+  if (isDesktopFieldCode(arg)) return arg;
+  let quoted = arg.replaceAll("%", "%%");
+  if (quoted === "" || /[\s"'\\><~|&;$*?#()`]/.test(quoted)) {
+    quoted = `"${quoted.replace(/["`$\\]/g, "\\$&")}"`;
+  }
+  return quoted.replace(
+    /[\\\n\t]/g,
+    (c) => c === "\\" ? "\\\\" : c === "\n" ? "\\n" : "\\t",
+  );
+}
+
+/**
+ * Whether `icon` is an icon theme name (e.g. `utilities-system-monitor`) that
+ * goes into `Icon=` as-is, rather than a URL or path to copy.
+ */
+export function isThemeIconName(icon: string): boolean {
+  return !isUrl(icon) && !icon.includes("/");
 }

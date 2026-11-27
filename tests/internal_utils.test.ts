@@ -3,7 +3,10 @@ import {
   buildSubpathExports,
   copyDirRecursively,
   getVersionFromUrl,
+  isDesktopFieldCode,
+  isThemeIconName,
   jsrSpecifier,
+  quoteDesktopExecArg,
   runInTempDir,
 } from "../src/internal_utils.ts";
 import * as path from "@std/path";
@@ -345,4 +348,32 @@ Deno.test("runInTempDir runs concurrent calls in their own directory", async () 
 
   assertEquals(await Promise.all([job("a"), job("b")]), ["a", "b"]);
   assertEquals(Deno.cwd(), originalCwd);
+});
+
+Deno.test("quoteDesktopExecArg follows the desktop entry Exec rules", () => {
+  assertEquals(quoteDesktopExecArg("--gui"), "--gui");
+  assertEquals(quoteDesktopExecArg("%F"), "%F");
+  assertEquals(quoteDesktopExecArg("%"), "%%");
+  assertEquals(quoteDesktopExecArg("100%"), "100%%");
+  assertEquals(quoteDesktopExecArg(""), '""');
+  assertEquals(quoteDesktopExecArg("a b"), '"a b"');
+  assertEquals(quoteDesktopExecArg('say "hi"'), String.raw`"say \\"hi\\""`);
+  assertEquals(quoteDesktopExecArg("$HOME"), String.raw`"\\$HOME"`);
+  assertEquals(quoteDesktopExecArg(String.raw`a\b`), String.raw`"a\\\\b"`);
+});
+
+Deno.test("isDesktopFieldCode only matches file and URL field codes", () => {
+  assertEquals(isDesktopFieldCode("%F"), true);
+  assertEquals(isDesktopFieldCode("%u"), true);
+  assertEquals(isDesktopFieldCode("%i"), false);
+  assertEquals(isDesktopFieldCode("--gui"), false);
+});
+
+Deno.test("isThemeIconName tells theme names from URLs and paths", () => {
+  assertEquals(isThemeIconName("utilities-system-monitor"), true);
+  assertEquals(isThemeIconName("dev.test.TestApp"), true);
+  assertEquals(isThemeIconName("/usr/share/icons/app.svg"), false);
+  assertEquals(isThemeIconName("./icons/app.png"), false);
+  assertEquals(isThemeIconName("https://example.com/app.svg"), false);
+  assertEquals(isThemeIconName("file:///tmp/app.svg"), false);
 });

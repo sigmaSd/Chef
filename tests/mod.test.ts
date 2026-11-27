@@ -265,6 +265,103 @@ Deno.test("changelog - non-GitHub without explicit URL", async () =>
     assertEquals(errorMsg.includes("Auto-search is only supported"), true);
   }));
 
+Deno.test("desktop args - appended to Exec line", async () =>
+  await withTempDir(async (dir: string) => {
+    if (Deno.build.os !== "linux") return;
+
+    const fakeHome = path.join(dir, "fake-home");
+    Deno.mkdirSync(path.join(fakeHome, ".local/share/applications"), {
+      recursive: true,
+    });
+    const originalHome = Deno.env.get("HOME");
+    Deno.env.set("HOME", fakeHome);
+
+    try {
+      const recipes: Recipe[] = [{
+        name: "testapp",
+        download: () => Promise.resolve({ exe: "test" } as App),
+        desktopFile: { args: ["--gui", "%F"] },
+      }];
+      const db = new ChefDatabase(path.join(dir, "db.json"), recipes);
+      db.setEntry("testapp", { version: "1.0.0" });
+
+      const desktopManager = new DesktopFileManager(
+        path.join(dir, "icons"),
+        "file:///fake/chef.ts",
+        recipes,
+        "io.github.sigmasd.chef.test",
+        "test",
+        db,
+      );
+      await desktopManager.create("testapp", {});
+
+      const desktopContent = Deno.readTextFileSync(
+        path.join(fakeHome, ".local/share/applications/testapp.desktop"),
+      );
+      const execLine = desktopContent.split("\n").find((l) =>
+        l.startsWith("Exec=")
+      );
+      assert(
+        execLine?.endsWith(" run testapp --gui %F"),
+        `Unexpected Exec line: ${execLine}`,
+      );
+    } finally {
+      if (originalHome !== undefined) {
+        Deno.env.set("HOME", originalHome);
+      } else {
+        Deno.env.delete("HOME");
+      }
+    }
+  }));
+
+Deno.test("desktop icon - theme icon name is written as-is", async () =>
+  await withTempDir(async (dir: string) => {
+    if (Deno.build.os !== "linux") return;
+
+    const fakeHome = path.join(dir, "fake-home");
+    Deno.mkdirSync(path.join(fakeHome, ".local/share/applications"), {
+      recursive: true,
+    });
+    const originalHome = Deno.env.get("HOME");
+    Deno.env.set("HOME", fakeHome);
+
+    try {
+      const recipes: Recipe[] = [{
+        name: "testapp",
+        download: () => Promise.resolve({ exe: "test" } as App),
+        desktopFile: { icon: "utilities-system-monitor" },
+      }];
+      const db = new ChefDatabase(path.join(dir, "db.json"), recipes);
+      db.setEntry("testapp", { version: "1.0.0" });
+
+      const internalIconsPath = path.join(dir, "icons");
+      const desktopManager = new DesktopFileManager(
+        internalIconsPath,
+        "file:///fake/chef.ts",
+        recipes,
+        "io.github.sigmasd.chef.test",
+        "test",
+        db,
+      );
+      await desktopManager.create("testapp", {});
+
+      const desktopContent = Deno.readTextFileSync(
+        path.join(fakeHome, ".local/share/applications/testapp.desktop"),
+      );
+      assert(
+        desktopContent.includes("\nIcon=utilities-system-monitor"),
+        `Desktop file should contain Icon=utilities-system-monitor`,
+      );
+      assertEquals([...Deno.readDirSync(internalIconsPath)], []);
+    } finally {
+      if (originalHome !== undefined) {
+        Deno.env.set("HOME", originalHome);
+      } else {
+        Deno.env.delete("HOME");
+      }
+    }
+  }));
+
 Deno.test("desktop id - install and uninstall with system icon", async () =>
   await withTempDir(async (dir: string) => {
     if (Deno.build.os !== "linux") return;

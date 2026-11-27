@@ -38,6 +38,7 @@ import type { ChefInternal } from "./chef-internal.ts";
 import type { Recipe } from "../mod.ts";
 import { setStatusListener } from "./dax_wrapper.ts";
 import { expect } from "./utils.ts";
+import { isDesktopFieldCode } from "./internal_utils.ts";
 import guiUiJson from "./ui/gen/gui.json" with { type: "json" };
 import recipeRowUiJson from "./ui/gen/recipe_row.json" with { type: "json" };
 
@@ -1735,7 +1736,10 @@ function createRecipeRow(
   // eslint-disable-next-line @typescript-eslint/no-misused-promises
   runBtn.onClick(async () => {
     try {
-      await chef.runBin(recipe.name, []);
+      const desktopArgs = (recipe.desktopFile?.args ?? []).filter((arg) =>
+        !isDesktopFieldCode(arg)
+      );
+      await chef.runBin(recipe.name, desktopArgs);
     } catch (e) {
       console.error(`Failed to run ${recipe.name}:`, e);
     }

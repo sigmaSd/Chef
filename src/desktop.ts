@@ -1,7 +1,12 @@
 import * as path from "@std/path";
 import { ensureDirSync } from "@std/fs";
 import type { Recipe } from "../mod.ts";
-import { Colors, getExt } from "./internal_utils.ts";
+import {
+  Colors,
+  getExt,
+  isThemeIconName,
+  quoteDesktopExecArg,
+} from "./internal_utils.ts";
 import { expect, isUrl } from "./utils.ts";
 import type { ChefDatabase } from "./database.ts";
 
@@ -49,8 +54,9 @@ export class DesktopFileManager {
     const iconId = desktopId;
     let finalIcon = options.icon ?? recipe.desktopFile?.icon ??
       recipe.desktopFile?.iconPath;
+    const themeIcon = finalIcon !== undefined && isThemeIconName(finalIcon);
 
-    if (iconId) {
+    if (iconId && !themeIcon) {
       const iconSource = options.icon ?? recipe.desktopFile?.icon ??
         recipe.desktopFile?.iconPath;
       if (iconSource) {
@@ -78,7 +84,8 @@ export class DesktopFileManager {
         }
       }
     } else if (
-      options.icon || recipe.desktopFile?.icon || recipe.desktopFile?.iconPath
+      !themeIcon &&
+      (options.icon || recipe.desktopFile?.icon || recipe.desktopFile?.iconPath)
     ) {
       const iconProvidedPath = options.icon ?? recipe.desktopFile?.icon ??
         recipe.desktopFile?.iconPath ?? expect("icon path missing");
@@ -389,6 +396,11 @@ Icon=${iconValue}`;
     let exec = recipe.provider
       ? `${recipe.name}`
       : `deno run ${this.getConfigArg()}-A --minimum-dependency-age=0 ${this.chefPath} run ${recipe.name}`;
+
+    const args = recipe.desktopFile?.args;
+    if (args && args.length > 0) {
+      exec = `${exec} ${args.map(quoteDesktopExecArg).join(" ")}`;
+    }
 
     const envVars = recipe.desktopFile?.env;
     if (envVars && Object.keys(envVars).length > 0) {
