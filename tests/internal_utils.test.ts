@@ -2,6 +2,7 @@ import { assertEquals } from "@std/assert";
 import {
   buildSubpathExports,
   copyDirRecursively,
+  extractGithubRepo,
   getVersionFromUrl,
   isDesktopFieldCode,
   isThemeIconName,
@@ -376,4 +377,57 @@ Deno.test("isThemeIconName tells theme names from URLs and paths", () => {
   assertEquals(isThemeIconName("./icons/app.png"), false);
   assertEquals(isThemeIconName("https://example.com/app.svg"), false);
   assertEquals(isThemeIconName("file:///tmp/app.svg"), false);
+});
+
+Deno.test("extractGithubRepo prefers the GitHub release helpers", () => {
+  // Stand-ins: only the function source text is inspected
+  const getLatestGithubRelease = (_: string) => Promise.resolve("v1");
+  const getGithubReleases = (_: string, __?: unknown) => Promise.resolve([]);
+  assertEquals(
+    extractGithubRepo({
+      download: () =>
+        fetch("https://github.com/other/icons/releases/download/x/icon.svg"),
+      version: () => getLatestGithubRelease("wild-linker/wild"),
+    }),
+    "wild-linker/wild",
+  );
+  assertEquals(
+    extractGithubRepo({
+      download: () => Promise.resolve(),
+      versions: (opts?: unknown) => getGithubReleases("owner/repo.js", opts),
+    }),
+    "owner/repo.js",
+  );
+});
+
+Deno.test("extractGithubRepo falls back to github.com download URLs", () => {
+  assertEquals(
+    extractGithubRepo({
+      download: ({ v }: { v: string }) =>
+        fetch(`https://github.com/sigmaSd/IRust/releases/download/${v}/irust`),
+    }),
+    "sigmaSd/IRust",
+  );
+  assertEquals(
+    extractGithubRepo({
+      download: () => fetch("https://github.com/owner/repo.git"),
+    }),
+    "owner/repo",
+  );
+});
+
+Deno.test("extractGithubRepo ignores non-repo GitHub hosts", () => {
+  assertEquals(
+    extractGithubRepo({
+      download: () => fetch("https://api.github.com/repos/owner/repo/releases"),
+    }),
+    null,
+  );
+  assertEquals(
+    extractGithubRepo({
+      download: () => fetch("https://example.com/app.tar.gz"),
+      version: () => Promise.resolve("1.0.0"),
+    }),
+    null,
+  );
 });

@@ -1275,6 +1275,9 @@ function createRecipeRow(
   const runInTerminalBtn = builder.get("run_in_terminal_btn", Button) ?? expect(
     "missing run_in_terminal_btn",
   );
+  const releasesBtn = builder.get("releases_btn", Button) ?? expect(
+    "missing releases_btn",
+  );
   const killBtn = builder.get("kill_btn", Button) ?? expect("missing kill_btn");
   const cancelBtn = builder.get("cancel_btn", Button) ?? expect(
     "missing cancel_btn",
@@ -1775,18 +1778,23 @@ function createRecipeRow(
     if (recipe.changelog && version) {
       const url = recipe.changelog({ latestVersion: version });
       console.log(`Opening changelog: ${url}`);
-      const command = Deno.build.os === "windows"
-        ? "start"
-        : Deno.build.os === "darwin"
-        ? "open"
-        : "xdg-open";
-      new Deno.Command(command, { args: [url] }).spawn();
+      openUrl(url);
     }
   };
   changelogBtn.onClick(() => {
     morePopover.popdown();
     openChangelog();
   });
+
+  const releasesUrl = chef.getReleasesUrl(recipe.name);
+  releasesBtn.setVisible(!!releasesUrl);
+  if (releasesUrl) {
+    releasesBtn.setTooltipText(`Open Releases Page\n${releasesUrl}`);
+    releasesBtn.onClick(() => {
+      console.log(`Opening releases page: ${releasesUrl}`);
+      openUrl(releasesUrl);
+    });
+  }
 
   // Cleanup function to disconnect signals and free resources
   const cleanup = () => {
@@ -1816,6 +1824,15 @@ function createRecipeRow(
     // for eslint TODO: figure this out
     // deno-lint-ignore no-explicit-any
   } as any;
+}
+
+function openUrl(url: string) {
+  const command = Deno.build.os === "windows"
+    ? "start"
+    : Deno.build.os === "darwin"
+    ? "open"
+    : "xdg-open";
+  new Deno.Command(command, { args: [url] }).spawn();
 }
 
 function styleMuteBtn(muteBtn: ToggleButton) {
@@ -2013,7 +2030,7 @@ function createGroupRow(
   const removeBtn = builder.get("remove_btn", Button) ?? expect(
     "missing remove_btn",
   );
-  for (const id of ["run_btn", "run_in_terminal_btn"]) {
+  for (const id of ["run_btn", "run_in_terminal_btn", "releases_btn"]) {
     (builder.getWidget(id) ?? expect(`missing ${id}`)).setVisible(false);
   }
 

@@ -235,6 +235,7 @@ export class ProviderManager {
             latestVersion: string;
             description?: string;
             hasVersions?: boolean;
+            releasesUrl?: string;
           }
 
           const msg = await this.callProvider(
@@ -271,6 +272,7 @@ export class ProviderManager {
               name: app.name,
               provider: provider.name,
               description: app.description,
+              releasesUrl: app.releasesUrl,
               _dynamic: true,
               _group: app.group,
               version: () => Promise.resolve(latestVersion),

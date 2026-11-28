@@ -1,5 +1,9 @@
 import * as path from "@std/path";
-import { debugTime, getChefBasePath } from "./internal_utils.ts";
+import {
+  debugTime,
+  extractGithubRepo,
+  getChefBasePath,
+} from "./internal_utils.ts";
 import type { Recipe } from "../mod.ts";
 import { ChefDatabase } from "./database.ts";
 import { DesktopFileManager } from "./desktop.ts";
@@ -426,7 +430,7 @@ export class ChefInternal {
       return;
     }
 
-    const repo = this.#extractGithubRepo(recipe);
+    const repo = extractGithubRepo(recipe);
     if (!repo) {
       console.error(
         `No changelog found for "${name}". Auto-search is only supported for GitHub-based apps.`,
@@ -482,26 +486,18 @@ export class ChefInternal {
     }
   }
 
-  #extractGithubRepo(recipe: Recipe): string | null {
-    const repoPattern =
-      /github\.com\/([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)(?:\/|$|\.git)/;
-
-    const downloadStr = recipe.download.toString();
-    const match = downloadStr.match(repoPattern);
-    if (match) {
-      return match[1];
-    }
-
-    if (recipe.versions) {
-      const versionsStr = recipe.versions.toString();
-      const match2 = versionsStr.match(repoPattern);
-      if (match2) {
-        return match2[1];
-      }
-    }
-
-    return null;
-  }
+  /**
+   * URL of a binary's releases page: the recipe's `releasesUrl`, or the
+   * GitHub releases page of the repo the recipe uses
+   */
+  getReleasesUrl = (name: string): string | undefined => {
+    const { parentName } = BinaryRunner.parseSubName(name);
+    const recipe = this.recipes.find((r) => r.name === parentName);
+    if (!recipe) return undefined;
+    if (recipe.releasesUrl) return recipe.releasesUrl;
+    const repo = extractGithubRepo(recipe);
+    return repo ? `https://github.com/${repo}/releases` : undefined;
+  };
 
   #extractVersionSection(content: string, version: string): string | null {
     const cleanVersion = version.startsWith("v") ? version.slice(1) : version;

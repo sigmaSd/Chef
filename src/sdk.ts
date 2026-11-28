@@ -42,6 +42,8 @@ export interface ProviderApp {
   description?: string;
   /** Whether the application supports listing multiple versions. */
   hasVersions?: boolean;
+  /** URL of the application's releases page, opened from the GUI. */
+  releasesUrl?: string;
 }
 
 /**

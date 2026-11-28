@@ -161,6 +161,13 @@ export interface Recipe {
   /** Changelog URL */
   changelog?: ({ latestVersion }: { latestVersion: string }) => string;
   /**
+   * URL of the binary's releases page, opened from the GUI.
+   * When omitted, Chef uses `https://github.com/<owner>/<repo>/releases` if
+   * the recipe gets its versions with `getLatestGithubRelease` /
+   * `getGithubReleases` or downloads from a `github.com` URL.
+   */
+  releasesUrl?: string;
+  /**
    * The name of the provider if this recipe comes from an external integration.
    */
   provider?: string;

@@ -299,3 +299,39 @@ export function quoteDesktopExecArg(arg: string): string {
 export function isThemeIconName(icon: string): boolean {
   return !isUrl(icon) && !icon.includes("/");
 }
+
+/**
+ * Finds the GitHub repo ("owner/repo") a recipe gets its releases from:
+ * first a `getLatestGithubRelease("owner/repo")` / `getGithubReleases(...)`
+ * call in its version functions, then a `github.com/owner/repo` URL in its
+ * download or version functions.
+ */
+export function extractGithubRepo(
+  recipe: {
+    download: unknown;
+    version?: unknown;
+    versions?: unknown;
+  },
+): string | null {
+  const sources = [recipe.version, recipe.versions, recipe.download]
+    .filter((f): f is (...args: unknown[]) => unknown =>
+      typeof f === "function"
+    )
+    .map((f) => f.toString());
+
+  const helperPattern =
+    /get(?:LatestGithubRelease|GithubReleases)\(\s*["'`]([\w.-]+\/[\w.-]+)["'`]/;
+  for (const src of sources) {
+    const match = src.match(helperPattern);
+    if (match) return match[1];
+  }
+
+  // Skip hosts like api.github.com, whose paths are not owner/repo
+  const urlPattern =
+    /(?<![\w.-])(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?=[/"'`#?\s]|$)/;
+  for (const src of [sources.at(-1), ...sources.slice(0, -1)]) {
+    const match = src?.match(urlPattern);
+    if (match) return match[1];
+  }
+  return null;
+}
