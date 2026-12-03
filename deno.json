@@ -1,6 +1,6 @@
 {
   "name": "@sigmasd/chef",
-  "version": "0.101.15",
+  "version": "0.101.16",
   "license": "MIT",
   "exports": {
     ".": "./mod.ts",
