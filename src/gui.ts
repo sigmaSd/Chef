@@ -1552,6 +1552,8 @@ function createRecipeRow(
     lifecycleAbortController.signal,
   );
 
+  const releasesUrl = chef.getReleasesUrl(recipe.name);
+
   const updateButtons = () => {
     const rowObj = getRowObj();
     if (rowObj?.isBusy) return;
@@ -1575,9 +1577,11 @@ function createRecipeRow(
     }
 
     changelogBtn.setVisible(!!recipe.changelog);
+    releasesBtn.setVisible(!!releasesUrl);
 
     moreBtn.setVisible(
-      !isGrouped && ((installed && !isRunning) || (!!recipe.changelog)),
+      !isGrouped &&
+        ((installed && !isRunning) || !!recipe.changelog || !!releasesUrl),
     );
   };
   void updateButtons();
@@ -1786,11 +1790,10 @@ function createRecipeRow(
     openChangelog();
   });
 
-  const releasesUrl = chef.getReleasesUrl(recipe.name);
-  releasesBtn.setVisible(!!releasesUrl);
   if (releasesUrl) {
-    releasesBtn.setTooltipText(`Open Releases Page\n${releasesUrl}`);
+    releasesBtn.setTooltipText(releasesUrl);
     releasesBtn.onClick(() => {
+      morePopover.popdown();
       console.log(`Opening releases page: ${releasesUrl}`);
       openUrl(releasesUrl);
     });
@@ -2030,7 +2033,10 @@ function createGroupRow(
   const removeBtn = builder.get("remove_btn", Button) ?? expect(
     "missing remove_btn",
   );
-  for (const id of ["run_btn", "run_in_terminal_btn", "releases_btn"]) {
+  const releasesBtn = builder.get("releases_btn", Button) ?? expect(
+    "missing releases_btn",
+  );
+  for (const id of ["run_btn", "run_in_terminal_btn"]) {
     (builder.getWidget(id) ?? expect(`missing ${id}`)).setVisible(false);
   }
 
@@ -2099,6 +2105,8 @@ function createGroupRow(
     }
   };
 
+  let releasesUrl: string | undefined;
+
   // Set from refresh, so ignore the toggled signal it triggers
   let syncingMute = false;
   const refresh = (newMembers: Member[]) => {
@@ -2155,7 +2163,13 @@ function createGroupRow(
     reinstallBtn.setVisible(installed && !running);
     removeBtn.setVisible(installed && !running);
     changelogBtn.setVisible(hasChangelog);
-    moreBtn.setVisible((installed && !running) || hasChangelog);
+    // Binaries of a package share one recipe, so one releases page
+    releasesUrl = members[0] && chef.getReleasesUrl(members[0].name);
+    releasesBtn.setVisible(!!releasesUrl);
+    releasesBtn.setTooltipText(releasesUrl ?? "");
+    moreBtn.setVisible(
+      (installed && !running) || hasChangelog || !!releasesUrl,
+    );
     syncSensitivity();
   };
 
@@ -2186,6 +2200,10 @@ function createGroupRow(
   changelogBtn.onClick(() => {
     morePopover.popdown();
     members.find((m) => m.hasChangelog)?.openChangelog();
+  });
+  releasesBtn.onClick(() => {
+    morePopover.popdown();
+    if (releasesUrl) openUrl(releasesUrl);
   });
 
   return {

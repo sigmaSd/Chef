@@ -189,13 +189,6 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
               </object>
             </child>
             <child>
-              <object class="GtkButton" id="releases_btn">
-                <property name="icon-name">web-browser-symbolic</property>
-                <property name="tooltip-text">Open Releases Page</property>
-                <property name="visible">false</property>
-              </object>
-            </child>
-            <child>
               <object class="GtkButton" id="kill_btn">
                 <property name="icon-name">process-stop-symbolic</property>
                 <style>
@@ -234,6 +227,12 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <child>
                           <object class="GtkButton" id="changelog_btn">
                             <property name="label">Changelog</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkButton" id="releases_btn">
+                            <property name="label">Releases</property>
+                            <property name="visible">false</property>
                           </object>
                         </child>
                         <child>

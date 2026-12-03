@@ -171,12 +171,6 @@ ListBoxRow recipe_row {
                 tooltip-text: "Run in Terminal";
             }
 
-            Button releases_btn {
-                icon-name: "web-browser-symbolic";
-                tooltip-text: "Open Releases Page";
-                visible: false;
-            }
-
             Button kill_btn {
                 icon-name: "process-stop-symbolic";
 
@@ -213,6 +207,11 @@ ListBoxRow recipe_row {
 
                         Button changelog_btn {
                             label: "Changelog";
+                        }
+
+                        Button releases_btn {
+                            label: "Releases";
+                            visible: false;
                         }
 
                         Button remove_btn {
