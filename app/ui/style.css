@@ -674,3 +674,24 @@ dialog form {
   content: "✓";
   color: var(--accent);
 }
+.provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.provider > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provider input {
+  flex: 2 1 0;
+  min-width: 0;
+}
+.provider input:first-child {
+  flex-grow: 1;
+}
+.row-actions .bad {
+  color: var(--danger);
+}

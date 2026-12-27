@@ -33,6 +33,10 @@ Recipes
   chef accept <name>           take the site's recipe, over yours if you have one
   chef publish <name>          offer yours to others
 
+  chef provider                other package managers shown in Chef
+  chef provider add <name> <command>
+  chef provider remove <name>
+
   chef export [file]           your programs, for another computer
   chef import <file>
 
@@ -273,13 +277,20 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
     case "list": {
       const items = chef.items().filter((i) => i.installed !== undefined);
       say(
-        table(
-          items.map((i) => [
+        table([
+          ...items.map((i) => [
             paint("bold", i.name),
             i.hasUpdate ? `${i.installed} → ${paint("green", i.latest!)}` : i.installed!,
             state(i),
           ]),
-        ) || "Nothing is installed. Try: chef search",
+          ...chef.providers
+            .packages()
+            .map((p) => [
+              paint("bold", p.name),
+              p.hasUpdate ? `${p.version} → ${paint("green", p.latest!)}` : p.version,
+              `from ${p.provider}`,
+            ]),
+        ]) || "Nothing is installed. Try: chef search",
       );
       return 0;
     }
@@ -287,7 +298,10 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
     case "check":
     case "update": {
       const names = command === "update" ? positionals : [];
-      for (const name of names) if (!chef.store.current(name)) throw new Error(`${name} isn't installed`);
+      const theirs = () => chef.providers.packages().filter((p) => names.length === 0 || names.includes(p.name));
+      for (const name of names)
+        if (!chef.store.current(name) && !theirs().some((p) => p.name === name))
+          throw new Error(`${name} isn't installed`);
       say("Looking for updates");
       for (const { name, error } of await chef.checkUpdates({ signal: stop.signal }))
         warn(paint("yellow", `  ! ${name}: ${error}`));
@@ -298,19 +312,28 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
       const changed = items.filter((i) => i.siteMoved || (i.origin === "site" && i.recipeChanged));
       if (command === "check")
         say(
-          table(updates.map((i) => [paint("bold", i.name), `${i.installed} → ${paint("green", i.latest!)}`])) ||
-            "Everything is up to date",
+          table([
+            ...updates.map((i) => [paint("bold", i.name), `${i.installed} → ${paint("green", i.latest!)}`, ""]),
+            ...theirs()
+              .filter((p) => p.hasUpdate)
+              .map((p) => [paint("bold", p.name), `${p.version} → ${paint("green", p.latest!)}`, `from ${p.provider}`]),
+          ]) || "Everything is up to date",
         );
       let failed = 0;
       if (command === "update") {
         const outdated = names.length > 0 ? items.filter((i) => i.hasUpdate || i.recipeChanged) : updates;
-        for (const { name } of outdated)
-          await install(name).catch((error: Error) => {
-            if (stop.signal.aborted) throw error;
-            failed++;
-            warn(`  ${paint("red", "✗")} ${describe(error)}`);
-          });
-        if (outdated.length === 0) say("Everything is up to date");
+        const failure = (error: Error) => {
+          if (stop.signal.aborted) throw error;
+          failed++;
+          warn(`  ${paint("red", "✗")} ${describe(error)}`);
+        };
+        for (const { name } of outdated) await install(name).catch(failure);
+        const more = theirs().filter((p) => p.hasUpdate);
+        for (const { provider, name, version, latest } of more)
+          await work(name, "Updating", (watch) => chef.providers.update(provider, name, undefined, watch.signal))
+            .then(() => say(`  ${paint("green", "✓")} ${version} → ${latest} (${provider})`))
+            .catch(failure);
+        if (outdated.length + more.length === 0) say("Everything is up to date");
       }
       for (const { name } of changed)
         say(`${paint("bold", name)}: its recipe changed on the site. See it: chef diff ${name}`);
@@ -435,6 +458,20 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
       const page = await work(name, "Testing", () => preparePublish(chef, name));
       if (page.paste) say(`Paste the recipe there: ${chef.library.read(name, "own")!.path}`);
       say(`Offer it on GitHub:\n${page.url}`);
+      return 0;
+    }
+
+    case "provider": {
+      const [what, name, ...rest] = positionals;
+      if (what === "add" && name && rest.length > 0) {
+        const packages = await chef.providers.add(name, rest.join(" "));
+        say(`${paint("green", "✓")} ${name}: ${packages.length} packages`);
+      } else if (what === "remove" && name) {
+        chef.providers.remove(name);
+        say(`${paint("green", "✓")} ${name} is forgotten; its packages stay installed`);
+      } else if (what === undefined)
+        say(table(chef.providers.list().map((p) => [paint("bold", p.name), p.command])) || "None");
+      else throw new UsageError("chef provider add <name> <command>");
       return 0;
     }
 

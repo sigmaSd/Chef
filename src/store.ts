@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Description } from "./check.ts";
+import type { Provided, Provider } from "./providers.ts";
 import type { Manifest } from "./output.ts";
 
 /** Where an installed program's recipe came from. */
@@ -214,6 +215,32 @@ export class Store {
 
   set told(updates: string[]) {
     this.#set("told", JSON.stringify(updates));
+  }
+
+  /** The package managers shown in Chef, and what they had when last asked (providers.ts). */
+  get providers(): Provider[] {
+    return JSON.parse(this.#setting("providers") ?? "[]") as Provider[];
+  }
+
+  set providers(list: Provider[]) {
+    this.#set("providers", JSON.stringify(list));
+  }
+
+  get provided(): Provided[] {
+    return JSON.parse(this.#setting("provided") ?? "[]") as Provided[];
+  }
+
+  set provided(list: Provided[]) {
+    this.#set("provided", JSON.stringify(list));
+  }
+
+  /** The programs of the Chef before (before.ts) were brought over, or the user doesn't want them. */
+  get settled(): boolean {
+    return this.#setting("settled") === "yes";
+  }
+
+  set settled(done: boolean) {
+    this.#set("settled", done ? "yes" : "no");
   }
 
   #setting(name: string): string | undefined {

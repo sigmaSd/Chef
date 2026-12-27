@@ -8,6 +8,8 @@ import { around, type DiffLine, diffLines } from "./diff.ts";
 import { type Chef, type Item, MismatchError, type Watch } from "./engine.ts";
 import { CSP, guard } from "./guard.ts";
 import type { Handler } from "./http.ts";
+import type { Provided, Provider } from "./providers.ts";
+import { type Before, folderBefore, readBefore } from "./before.ts";
 import type { Progress } from "./progress.ts";
 import { preparePublish } from "./publish.ts";
 import { currentPlatform } from "./recipe.ts";
@@ -18,7 +20,7 @@ export type Job = {
   id: number;
   /** The program it works on. */
   name: string;
-  kind: "install" | "test" | "draft" | "check" | "publish";
+  kind: "install" | "test" | "draft" | "check" | "publish" | "provider";
   status: "running" | "done" | "failed";
   progress?: Progress;
   /** The last lines of the recipe's log. */
@@ -64,6 +66,11 @@ export type State = {
   update: { version: string; kind: "ready" | "out" } | undefined;
   /** Closing the window leaves Chef running. */
   background: boolean;
+  /** Other package managers, and what they have; jobs on these are named "<provider>/<name>". */
+  providers: Provider[];
+  provided: Provided[];
+  /** Programs of the Chef before to bring over; `others`: no recipe on the site for them. */
+  before: { programs: string[]; others: string[]; providers: string[] } | undefined;
 };
 
 export type RecipePage = {
@@ -110,6 +117,8 @@ const CHECK_EVERY = 60 * 60 * 1000;
 
 class BadRequest extends Error {}
 
+type Working = { job: Job; ended: Promise<void> };
+
 export class Server {
   #o: ServerOptions;
   #jobs: Job[] = [];
@@ -119,10 +128,13 @@ export class Server {
   #needs: Need[] = [];
   #checkedAt: number | undefined;
   #update: State["update"];
+  #before: Before | undefined;
+  #bringing = false;
   #timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: ServerOptions) {
     this.#o = options;
+    if (!options.chef.store.settled) this.#before = readBefore(folderBefore());
   }
 
   /** Reads what the computer lacks, and looks for updates, now and every hour; without waiting. */
@@ -160,6 +172,8 @@ export class Server {
       .items()
       .filter((i) => i.installed !== undefined && i.hasUpdate)
       .map((i) => ({ name: i.name, version: i.latest!, key: `${i.name}@${i.latest}` }));
+    for (const p of chef.providers.packages())
+      if (p.hasUpdate) updates.push({ name: p.name, version: p.latest!, key: `${p.provider}/${p.name}@${p.latest}` });
     const told = new Set(chef.store.told);
     const news = updates.filter((u) => !told.has(u.key));
     if (chef.store.background && news.length > 0 && !shell.isOpen()) {
@@ -182,7 +196,7 @@ export class Server {
     for (const tell of this.#listeners) tell();
   }
 
-  #work(name: string, kind: Job["kind"], work: (watch: Watch) => Promise<Job["result"] | void>): Job {
+  #work(name: string, kind: Job["kind"], work: (watch: Watch) => Promise<Job["result"] | void>): Working {
     if (name && this.#jobs.some((j) => j.name === name && j.status === "running"))
       throw new BadRequest(`${name} is being worked on already`);
     const job: Job = { id: ++this.#lastJob, name, kind, status: "running", log: [] };
@@ -202,7 +216,7 @@ export class Server {
         this.#changed();
       },
     };
-    void work(watch)
+    const ended = work(watch)
       .then((result) => {
         job.status = "done";
         if (result) job.result = result;
@@ -217,7 +231,7 @@ export class Server {
         this.#changed();
       });
     this.#changed();
-    return job;
+    return { job, ended };
   }
 
   #item(name: string): AppItem {
@@ -255,7 +269,64 @@ export class Server {
       checkedAt: this.#checkedAt,
       update: this.#update,
       background: chef.store.background,
+      providers: chef.providers.list(),
+      provided: chef.providers.packages(),
+      before: this.#toBring(),
     };
+  }
+
+  #toBring(): State["before"] {
+    const { chef } = this.#o;
+    // the site's list comes first: without it, no program could be told from one it hasn't
+    if (!this.#before || this.#bringing || chef.site.known().length === 0) return undefined;
+    const waiting = this.#before.programs.filter((name) => !chef.store.current(name));
+    const known = new Set(chef.providers.list().map((p) => p.name));
+    return {
+      programs: waiting.filter((name) => chef.site.find(name)),
+      others: waiting.filter((name) => !chef.site.find(name)),
+      providers: this.#before.providers.map((p) => p.name).filter((name) => !known.has(name)),
+    };
+  }
+
+  /** Installs the programs of the Chef before from the site, two at a time, and adds its providers. */
+  async #bring(): Promise<void> {
+    const { chef } = this.#o;
+    const { programs = [], providers = [] } = this.#toBring() ?? {};
+    if (!this.#before || this.#bringing) return;
+    this.#bringing = true;
+    const { providers: all, background } = this.#before;
+    if (background) chef.store.background = true;
+    const added = all
+      .filter((p) => providers.includes(p.name))
+      .map(({ name, command }) => {
+        const { ended } = this.#work(name, "provider", async () => {
+          await chef.providers.add(name, command);
+        });
+        return ended;
+      });
+    const next = programs.values();
+    const worker = async () => {
+      for (const name of next) await this.#install(name).ended;
+    };
+    await Promise.all([worker(), worker(), ...added]);
+    this.#bringing = false;
+    // what failed stays on offer
+    const left = this.#toBring();
+    if (left && left.programs.length + left.providers.length === 0) this.#settle();
+    this.#changed();
+  }
+
+  #settle(): void {
+    this.#o.chef.store.settled = true;
+    this.#before = undefined;
+  }
+
+  #install(name: string, version?: string): Working {
+    const { chef } = this.#o;
+    return this.#work(name, "install", async (watch) => {
+      const { build, notes } = await chef.install(name, { version, watch });
+      return { version: build.version, commands: Object.keys(build.description.bin), notes };
+    });
   }
 
   /** The state, sent again when something changes; at most ten times a second. */
@@ -304,23 +375,27 @@ export class Server {
     const name = String(body.name ?? "");
     const text = String(body.text ?? "");
     const version = typeof body.version === "string" && body.version !== "" ? body.version : undefined;
-    const install = (app: string, wanted?: string) =>
-      this.#work(app, "install", async (watch) => {
-        const { build, notes } = await chef.install(app, { version: wanted, watch });
-        return { version: build.version, commands: Object.keys(build.description.bin), notes };
+    const provider = String(body.provider ?? "");
+    const update = (from: string, app: string, wanted?: string) =>
+      this.#work(`${from}/${app}`, "install", async ({ signal }) => {
+        await chef.providers.update(from, app, wanted, signal);
+        return { version: chef.providers.packages().find((p) => p.provider === from && p.name === app)?.version };
       });
     switch (action) {
       case "check":
         this.check();
         return {};
       case "install":
-        return { job: install(name, version).id };
+        return { job: (provider ? update(provider, name, version) : this.#install(name, version)).job.id };
       case "update-all": {
         // a recipe that changed waits for its yes: what is installed here is still the one agreed to
         const names = chef
           .items()
           .filter((i) => i.hasUpdate && !this.#jobs.some((j) => j.name === i.name && j.status === "running"));
-        for (const item of names) install(item.name);
+        for (const item of names) this.#install(item.name);
+        for (const p of chef.providers.packages())
+          if (p.hasUpdate && !this.#jobs.some((j) => j.name === `${p.provider}/${p.name}` && j.status === "running"))
+            update(p.provider, p.name);
         return {};
       }
       case "stop":
@@ -332,7 +407,18 @@ export class Server {
       case "rollback":
         return { notes: (await chef.rollback(name)).notes };
       case "uninstall":
-        await chef.uninstall(name);
+        if (provider) this.#work(`${provider}/${name}`, "provider", () => chef.providers.uninstall(provider, name));
+        else await chef.uninstall(name);
+        break;
+      case "add-provider":
+        await chef.providers.add(name, String(body.command ?? ""));
+        break;
+      case "remove-provider":
+        chef.providers.remove(name);
+        break;
+      case "bring":
+        if (body.no === true) this.#settle();
+        else void this.#bring();
         break;
       case "open":
         this.#open(name);
@@ -351,7 +437,7 @@ export class Server {
         return { notes };
       }
       case "versions":
-        return { versions: await chef.versions(name) };
+        return { versions: await (provider ? chef.providers.versions(provider, name) : chef.versions(name)) };
       case "recipe":
         return await this.#recipe(name);
       case "edit":
@@ -377,21 +463,21 @@ export class Server {
             const build = await chef.test(name, { version, watch });
             const files = Object.keys(build.manifest).filter((path) => build.manifest[path] !== "folder");
             return { version: build.version, files: files.slice(0, 200), commands: Object.keys(build.description.bin) };
-          }).id,
+          }).job.id,
         };
       case "draft":
         return {
           job: this.#work(String(body.link ?? ""), "draft", async (watch) => {
             const draft = await chef.draft(String(body.link ?? ""), watch);
             return { name: draft.name, text: draft.text, notes: draft.note ? [draft.note] : [] };
-          }).id,
+          }).job.id,
         };
       case "publish":
         return {
           job: this.#work(name, "publish", async () => {
             const { url, paste } = await preparePublish(chef, name);
             return { url, paste };
-          }).id,
+          }).job.id,
         };
       case "link": {
         const url = String(body.url ?? "");
@@ -427,7 +513,7 @@ export class Server {
           const names = (list: { name?: unknown }[]) => list.map((a) => String(a.name));
           return { text: picked, names: names(apps), own: names(apps.filter((a) => typeof a.own === "string")) };
         }
-        for (const app of chef.importSetup(text)) if (!chef.store.current(app.name)) install(app.name);
+        for (const app of chef.importSetup(text)) if (!chef.store.current(app.name)) this.#install(app.name);
         break;
       }
       default:

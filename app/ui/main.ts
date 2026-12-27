@@ -3,6 +3,7 @@
 // leaves alone what the user is typing in.
 
 import "./desktop.ts";
+import type { Provided } from "../../src/providers.ts";
 import type { AppItem, Job, RecipePage, State } from "../../src/server.ts";
 import type { Choices } from "../../src/store.ts";
 import { dialog, h, icon } from "./dom.ts";
@@ -58,6 +59,12 @@ const outdated = () => state.items.filter((i) => i.installed !== undefined && (i
 
 // ---- parts
 
+function letter(name: string): HTMLElement {
+  let hue = 0;
+  for (const c of name) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+  return h("div", { class: "tile letter", style: `--hue: ${hue}`, "aria-hidden": "true" }, name[0]!.toUpperCase());
+}
+
 function picture(item: AppItem): HTMLElement {
   if (item.hasIcon)
     return h("img", {
@@ -65,9 +72,7 @@ function picture(item: AppItem): HTMLElement {
       src: `/api/icon/${encodeURIComponent(item.name)}?v=${encodeURIComponent(item.installed ?? "")}`,
       alt: "",
     });
-  let hue = 0;
-  for (const c of item.name) hue = (hue * 31 + c.charCodeAt(0)) % 360;
-  return h("div", { class: "tile letter", style: `--hue: ${hue}`, "aria-hidden": "true" }, item.name[0]!.toUpperCase());
+  return letter(item.name);
 }
 
 function badges(item: AppItem): HTMLElement[] {
@@ -175,6 +180,102 @@ function row(item: AppItem): HTMLElement {
   );
 }
 
+/** A package of another package manager. */
+function providedRow(item: Provided): HTMLElement {
+  const job = jobOf(`${item.provider}/${item.name}`);
+  const many = item.commands.length > 1 ? item.commands.join(", ") : "";
+  const remove = async () => {
+    const answer = await dialog(
+      `Remove ${item.name}?`,
+      [h("p", {}, `${item.provider} removes it.${many && ` Its commands: ${many}.`}`)],
+      [
+        { label: "Cancel", value: "" },
+        { label: "Remove", value: "yes", class: "danger" },
+      ],
+    );
+    if (answer) await api("uninstall", { provider: item.provider, name: item.name });
+  };
+  const update = () => api("install", { provider: item.provider, name: item.name });
+  return h(
+    "li",
+    { class: "row" },
+    letter(item.name),
+    h(
+      "div",
+      { class: "row-text" },
+      h(
+        "span",
+        { class: "row-title" },
+        h("strong", {}, item.name),
+        h("span", { class: "version" }, item.hasUpdate ? `${item.version} → ${item.latest}` : item.version),
+      ),
+      h("span", { class: "row-about" }, job?.status === "failed" ? (job.error ?? "") : item.description || many),
+    ),
+    job?.status === "running"
+      ? progress(job)
+      : h(
+          "div",
+          { class: "row-actions" },
+          job?.status === "failed" && h("span", { class: "bad" }, "Failed"),
+          item.page && h("button", { class: "plain", onclick: act(() => api("link", { url: item.page })) }, "Releases"),
+          h("button", { class: "plain", onclick: act(remove) }, "Remove"),
+          item.hasUpdate && h("button", { class: "primary", onclick: act(update) }, "Update"),
+        ),
+  );
+}
+
+function provided(): Provided[] {
+  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+  return state.provided.filter((p) => {
+    const text = `${p.name} ${p.provider} ${p.description} ${p.commands.join(" ")}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/** The package managers shown in Chef: what they are, and adding one. */
+async function providersDialog(): Promise<void> {
+  const close = (e: Event, value: string) => {
+    e.preventDefault();
+    (e.target as HTMLElement).closest("dialog")!.close(value);
+  };
+  const field = (label: string, placeholder: string) =>
+    h("input", {
+      placeholder,
+      "aria-label": label,
+      spellcheck: false,
+      onkeydown: (e: KeyboardEvent) => e.key === "Enter" && close(e, "add"),
+    });
+  const [name, command] = [field("Name", "Name"), field("Command", "Command, such as rustman --chef")];
+  const answer = await dialog(
+    "Other package managers",
+    [
+      h("p", {}, "Their packages are listed and updated here too. Each is a command that knows Chef's --chef option."),
+      ...state.providers.map((p) =>
+        h(
+          "div",
+          { class: "provider" },
+          h("span", {}, h("strong", {}, p.name), " ", h("code", {}, p.command)),
+          h(
+            "button",
+            { type: "button", class: "plain", onclick: (e: Event) => close(e, `forget:${p.name}`) },
+            "Forget",
+          ),
+        ),
+      ),
+      h("div", { class: "provider" }, name, command),
+    ],
+    [
+      { label: "Close", value: "" },
+      { label: "Add", value: "add", class: "primary" },
+    ],
+  );
+  if (answer?.startsWith("forget:")) await api("remove-provider", { name: answer.slice(7) });
+  else if (answer === "add") {
+    await api("add-provider", { name: name.value.trim(), command: command.value });
+    toast(`${name.value.trim()} is added`);
+  }
+}
+
 function list(items: AppItem[]): HTMLElement {
   return h("ul", { class: "list" }, ...items.map(row));
 }
@@ -204,6 +305,7 @@ function listView(): View {
         tab,
         search.value,
         state.items,
+        state.provided,
         tab === "discover" && state.site,
         jobs,
         state.checkedAt,
@@ -222,7 +324,8 @@ function listView(): View {
 const LISTS: Record<Tab, () => HTMLElement[]> = {
   installed() {
     const items = matching(state.items);
-    if (state.items.length === 0)
+    const theirs = provided();
+    if (state.items.length + state.provided.length === 0)
       return [
         empty(
           "Nothing installed yet",
@@ -235,7 +338,8 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
           ),
         ),
       ];
-    if (items.length === 0) return [empty("Nothing found", `No installed program matches "${search.value}".`)];
+    if (items.length + theirs.length === 0)
+      return [empty("Nothing found", `No installed program matches "${search.value}".`)];
     const installed = items.filter((i) => i.installed !== undefined);
     const groups = [...new Set(installed.map((i) => i.group ?? ""))].sort();
     const parts = groups.flatMap((group) => [
@@ -243,6 +347,11 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
       list(installed.filter((i) => (i.group ?? "") === group)),
     ]);
     const others = items.filter((i) => i.installed === undefined);
+    for (const from of new Set(theirs.map((p) => p.provider)))
+      parts.push(
+        h("h2", { class: "section" }, `From ${from}`),
+        h("ul", { class: "list" }, ...theirs.filter((p) => p.provider === from).map(providedRow)),
+      );
     if (others.length > 0) parts.push(h("h2", { class: "section" }, "Your recipes, not installed"), list(others));
     return parts;
   },
@@ -250,7 +359,8 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
     const items = matching(outdated());
     const checking = state.jobs.find((j) => j.kind === "check");
     const running = checking?.status === "running";
-    const ready = items.filter((i) => i.hasUpdate);
+    const theirs = provided().filter((p) => p.hasUpdate);
+    const ready = [...items.filter((i) => i.hasUpdate), ...theirs];
     const when = state.checkedAt
       ? `Checked at ${new Date(state.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
       : "";
@@ -264,7 +374,9 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
         ready.length > 1 &&
           h("button", { class: "primary", onclick: act(() => api("update-all")) }, `Update all ${ready.length}`),
       ),
-      items.length > 0 ? list(items) : empty(running ? "Looking…" : "Everything is up to date", ""),
+      ...(items.length > 0 ? [list(items)] : []),
+      ...(theirs.length > 0 ? [h("ul", { class: "list" }, ...theirs.map(providedRow))] : []),
+      ...(items.length + theirs.length === 0 ? [empty(running ? "Looking…" : "Everything is up to date", "")] : []),
       ...(problems.length > 0
         ? [
             h(
@@ -314,6 +426,7 @@ function jobBox(job: Job): HTMLElement {
     draft: "Reading",
     check: "Checking",
     publish: "Testing before publishing",
+    provider: "Working",
   }[job.kind];
   const box = h("section", { class: `job ${job.status}` });
   if (job.status === "running") box.append(h("strong", {}, `${doing} ${job.name}`), progress(job));
@@ -324,6 +437,7 @@ function jobBox(job: Job): HTMLElement {
       draft: "Read",
       check: "Checked",
       publish: "Ready to publish",
+      provider: "Done",
     }[job.kind];
     box.append(
       h(
@@ -883,7 +997,7 @@ async function go(to: Tab): Promise<void> {
 }
 
 function drawTabs(): void {
-  const count = outdated().length;
+  const count = outdated().length + state.provided.filter((p) => p.hasUpdate).length;
   const labels: [Tab, string][] = [
     ["installed", "Installed"],
     ["updates", "Updates"],
@@ -904,7 +1018,7 @@ function drawTabs(): void {
 let bannerKey = "";
 function drawBanners(): void {
   const hidden = localStorage.getItem("hidden-needs") ?? ""; // the PATH one can be waved away
-  const key = JSON.stringify([state.needs, state.update, hidden]);
+  const key = JSON.stringify([state.needs, state.update, state.before, hidden]);
   if (key === bannerKey) return;
   bannerKey = key;
   const banners: HTMLElement[] = [];
@@ -927,6 +1041,31 @@ function drawBanners(): void {
         ),
       ),
     );
+  const old = state.before;
+  if (old && old.programs.length + old.providers.length > 0) {
+    const button = (label: string, no: boolean) =>
+      h("button", { class: no ? "plain" : "primary", onclick: act(() => api("bring", { no })) }, label);
+    banners.push(
+      h(
+        "div",
+        { class: "banner" },
+        h(
+          "div",
+          {},
+          h("strong", {}, "Bring over what the Chef before installed?"),
+          h(
+            "p",
+            {},
+            `${[...old.programs, ...old.providers].join(", ")}. `,
+            "They are installed again, at their latest version; the old files stay on the disk.",
+            old.others.length > 0 && ` The site has no recipe for ${old.others.join(", ")}.`,
+          ),
+        ),
+        button("Bring them over", false),
+        button("No", true),
+      ),
+    );
+  }
   for (const need of state.needs.filter((n) => n.id !== hidden))
     banners.push(
       h(
@@ -1008,6 +1147,7 @@ async function menu(): Promise<void> {
       if ((await api<{ saved: boolean }>("export")).saved) toast("Saved");
     }),
     item("Import programs…", importPrograms),
+    item("Other package managers…", providersDialog),
     check("Keep running when closed", state.background, () => api("background", { on: !state.background })),
     item("Report a problem", () => api("link", { url: "https://github.com/sigmaSd/Chef/issues" })),
     item("Quit", () => api("quit")),

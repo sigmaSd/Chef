@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { checkChoices, checkDescription, type Description, isVersion, supports } from "./check.ts";
 import { type Draft, readProject, writeProbe, writeRecipe } from "./draft.ts";
 import { Library, type RecipeFile } from "./library.ts";
+import { folderBefore, setAside } from "./before.ts";
 import { link, linkPath, unlink } from "./links.ts";
 import { addToMenu, removeFromMenu } from "./menu.ts";
 import { checkCommands, compareManifests, hashManifest, type Manifest, readOutput } from "./output.ts";
 import type { Paths } from "./paths.ts";
+import { Providers } from "./providers.ts";
 import { type Progress, readProgress } from "./progress.ts";
 import { currentPlatform } from "./recipe.ts";
 import { Sandbox, type SandboxPlaces } from "./sandbox.ts";
@@ -82,6 +84,7 @@ export class Chef {
   readonly store: Store;
   readonly library: Library;
   readonly site: Site;
+  readonly providers: Providers;
   #sandbox: Sandbox;
   #busy = new Map<string, Promise<unknown>>();
 
@@ -89,6 +92,7 @@ export class Chef {
     this.paths = paths;
     this.store = new Store(paths.data);
     this.library = new Library(paths, this.store);
+    this.providers = new Providers(this.store);
     this.site = site ?? new Site(paths.cache);
     this.#sandbox = new Sandbox({ ...places, work: join(paths.cache, "work") });
   }
@@ -100,6 +104,7 @@ export class Chef {
 
   async stop(): Promise<void> {
     await Promise.allSettled(this.#busy.values());
+    this.providers.stop();
     await this.#sandbox.stop();
     this.store.close();
   }
@@ -173,6 +178,7 @@ export class Chef {
       this.site.refresh(watch.signal).catch((error: unknown) => {
         failed.push({ name: "the recipes' site", error: String((error as Error).message) });
       }),
+      this.providers.refresh(watch.signal).then((problems) => failed.push(...problems)),
       ...Array.from({ length: 6 }, async () => {
         for (let name = names[next++]; name !== undefined; name = names[next++]) {
           if (!this.library.find(name)) continue;
@@ -270,7 +276,10 @@ export class Chef {
     });
     const before = this.store.current(name);
     this.store.use(build);
+    const aside = join(this.paths.data, "before");
+    const old = !before && setAside(folderBefore(), name, Object.keys(build.description.bin), aside);
     const notes = this.#place(build, before);
+    if (old) notes.push(`The links of the Chef before are now in ${aside}`);
     if (isNew) this.#clean(name);
     return { build, notes };
   }
