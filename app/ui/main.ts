@@ -539,7 +539,12 @@ function appView(name: string): View {
   const jobs = h("div");
   const change = h("div");
   const settings = h("div");
-  const recipe = h("section", {}, h("h2", { class: "section" }, "Recipe"), h("p", { class: "muted" }, "Loading…"));
+  const recipe = h(
+    "section",
+    { class: "recipe" },
+    h("h2", { class: "section" }, "Recipe"),
+    h("p", { class: "muted" }, "Loading…"),
+  );
   const el = h("div", { class: "page" }, head, jobs, change, settings, recipe);
   let headKey = "";
   let jobKey = "";
@@ -764,7 +769,9 @@ function appView(name: string): View {
       h(
         "div",
         { class: "bar" },
-        h("h2", { class: "section" }, own ? "Your recipe" : "Recipe"),
+        h("h2", {}, own ? "Your recipe" : "Recipe"),
+        // here and not under the program's name: they wrote the recipe, not the program
+        h("span", { class: "muted" }, [item.author && `by ${item.author}`, page.path].filter(Boolean).join(" · ")),
         own &&
           item.onSite &&
           h(
@@ -821,9 +828,6 @@ function appView(name: string): View {
           own ? "Edit" : "Edit a copy",
         ),
       ),
-      // here and not under the program's name: they wrote the recipe, not the program
-      item.author ? h("p", { class: "muted" }, `Recipe by ${item.author}`) : "",
-      page.path ? h("p", { class: "muted" }, page.path) : "",
       h("pre", { class: "code", tabIndex: 0 }, ...highlight(page.text)),
     );
   }

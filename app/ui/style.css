@@ -240,12 +240,14 @@ main::-webkit-scrollbar {
   flex-direction: column;
   gap: 14px;
   min-height: 100%;
-  max-width: 900px;
+  max-width: 1900px;
   margin-inline: auto;
-  padding-block: 20px 32px;
+  padding-block: 20px;
+}
+.page > div:empty {
+  display: none;
 }
 .page.lists {
-  max-width: 1900px;
   padding-block: 14px 24px;
 }
 .section {
@@ -517,6 +519,22 @@ code {
     monospace;
   tab-size: 2;
 }
+/* all the room the window has left; a longer one scrolls with the page */
+.recipe {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.recipe > .code {
+  flex: 1 0 auto;
+  max-height: none;
+}
+.recipe .bar > .muted {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .diff .added {
   background: var(--ok-soft);
   color: var(--ok);
@@ -575,6 +593,7 @@ summary {
   grid-template-columns: 200px 1fr auto;
   align-items: start;
   gap: 10px;
+  max-width: 900px;
   margin-top: 12px;
 }
 .field label {
@@ -592,9 +611,6 @@ summary {
 
 .editor-page {
   height: 100%;
-}
-.editor-page > :nth-child(2):empty {
-  display: none;
 }
 .recipe-name {
   flex: 1;
