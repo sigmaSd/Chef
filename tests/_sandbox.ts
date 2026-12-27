@@ -31,8 +31,8 @@ export function sandboxTests(node: string): void {
     for (const folder of [home, work]) rmSync(folder, { recursive: true, force: true });
   });
 
-  test("sandbox: nothing is missing on this computer", () => {
-    expect(Sandbox.missing()).toEqual([]);
+  test("sandbox: nothing is missing on this computer", async () => {
+    expect(await sandbox.missing()).toEqual([]);
   });
 
   test("sandbox: a recipe answers, builds, and leaves nothing behind", async () => {

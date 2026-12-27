@@ -131,9 +131,11 @@ export class Sandbox {
   }
 
   /** What is missing for it to work here, in words; empty when nothing is. */
-  static missing(): string[] {
+  async missing(): Promise<string[]> {
     if (!SandboxManager.isSupportedPlatform()) return ["This system has no sandbox Chef can use"];
-    return SandboxManager.checkDependencies().errors;
+    // srt looks for its helpers where its config says, which it otherwise only gets when it starts
+    if (!this.#ready) SandboxManager.updateConfig(config(this.#places));
+    return (await SandboxManager.checkDependenciesAsync()).errors;
   }
 
   async #start(): Promise<void> {

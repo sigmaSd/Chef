@@ -92,6 +92,11 @@ export class Chef {
     this.#sandbox = new Sandbox({ ...places, work: join(paths.cache, "work") });
   }
 
+  /** What the sandbox needs that isn't here, in words: the site's recipes don't run until it is. */
+  async missing(): Promise<string[]> {
+    return await this.#sandbox.missing();
+  }
+
   async stop(): Promise<void> {
     await Promise.allSettled(this.#busy.values());
     await this.#sandbox.stop();
