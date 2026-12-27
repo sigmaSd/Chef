@@ -34,9 +34,18 @@ export type SandboxPlaces = {
   helpers?: string;
 };
 
-export type RunOptions = { onLog?: (text: string) => void; signal?: AbortSignal; timeoutMs?: number };
+export type RunOptions = {
+  onLog?: (text: string) => void;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** The user's own recipe: their code, run as any program of theirs, outside the sandbox. */
+  trusted?: boolean;
+};
 
 const windows = process.platform === "win32";
+
+// Electron as plain Node; and fetch() through srt's proxy, or the user's own
+const vars = { ELECTRON_RUN_AS_NODE: "1", NODE_USE_ENV_PROXY: "1" };
 
 // What of the system a recipe may read. Linux: everything is hidden but this; no /home, /run (sockets), /mnt, /var.
 const LINUX_READABLE = [
@@ -143,9 +152,9 @@ export class Sandbox {
     recipe: string,
     ask: Ask,
     use: (answer: unknown, work: string) => T | Promise<T>,
-    { onLog, signal, timeoutMs = 15 * 60_000 }: RunOptions = {},
+    { onLog, signal, timeoutMs = 15 * 60_000, trusted = false }: RunOptions = {},
   ): Promise<T> {
-    await (this.#ready ??= this.#start());
+    if (!trusted) await (this.#ready ??= this.#start());
     const work = mkdtempSync(join(this.#places.work, "run-"));
     try {
       // its own copy: the original's folder stays out of sight
@@ -153,7 +162,7 @@ export class Sandbox {
       writeFileSync(copy, readFileSync(recipe));
       const job = join(work, "job.json");
       writeFileSync(job, JSON.stringify({ ...ask, recipe: copy, work, api: this.#places.api }));
-      await this.#spawn(work, job, { onLog, signal, timeoutMs });
+      await this.#spawn(work, job, { onLog, signal, timeoutMs, trusted });
       const answer = JSON.parse(readFileSync(join(work, "answer.json"), "utf8")) as { ok?: unknown; error?: unknown };
       if (answer.error !== undefined) throw new Error(String(answer.error));
       return await use(answer.ok, work);
@@ -162,8 +171,12 @@ export class Sandbox {
     }
   }
 
-  async #spawn(work: string, job: string, { onLog, signal, timeoutMs }: RunOptions): Promise<void> {
-    const vars = { ELECTRON_RUN_AS_NODE: "1", NODE_USE_ENV_PROXY: "1" };
+  /** The command line of a confined run, and its environment. */
+  async #confined(
+    work: string,
+    job: string,
+    signal?: AbortSignal,
+  ): Promise<{ argv: string[]; env: NodeJS.ProcessEnv }> {
     const run = [this.#places.node, this.#places.runner, job].map(quote).join(" ");
     const command = windows
       ? `${Object.entries(vars)
@@ -180,7 +193,14 @@ export class Sandbox {
     });
     // nothing of the user's environment (keys, tokens): Windows gives the sandbox's account its own already
     const clean = windows ? env : { ...vars, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: work, LANG: "C.UTF-8" };
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: work, env: clean, stdio: ["ignore", "pipe", "pipe"], signal });
+    return { argv, env: clean };
+  }
+
+  async #spawn(work: string, job: string, { onLog, signal, timeoutMs, trusted }: RunOptions): Promise<void> {
+    const { argv, env } = trusted
+      ? { argv: [this.#places.node, this.#places.runner, job], env: { ...process.env, ...vars } }
+      : await this.#confined(work, job, signal);
+    const child = spawn(argv[0]!, argv.slice(1), { cwd: work, env, stdio: ["ignore", "pipe", "pipe"], signal });
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     let tail = "";
     for (const stream of [child.stdout, child.stderr])
@@ -197,7 +217,7 @@ export class Sandbox {
         throw new Error(`The recipe stopped without an answer (${code ?? "killed"}): ${tail.trim()}`);
     } finally {
       clearTimeout(timer);
-      SandboxManager.cleanupAfterCommand();
+      if (!trusted) SandboxManager.cleanupAfterCommand();
     }
   }
 

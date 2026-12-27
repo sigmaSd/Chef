@@ -3,3 +3,5 @@
 export { currentPlatform, defineRecipe } from "./recipe.ts";
 export type { BuildContext, DesktopEntry, Platform, Recipe } from "./recipe.ts";
 export { github, npm } from "./sources.ts";
+export { extract } from "./archive.ts";
+export { download, fetchAndExtract } from "./download.ts";
