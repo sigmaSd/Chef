@@ -81,6 +81,9 @@ const PRIVATE_NETWORKS = [
 function config(places: Required<SandboxPlaces>): SandboxRuntimeConfig {
   // the helpers too: on Linux one of them starts the command, from inside
   const chef = [dirname(places.runner), dirname(places.api), dirname(places.node), places.helpers];
+  // Node looks for one above every program: macOS says "not permitted" for a hidden one, and Node stops there
+  const described = packageOf(places.runner);
+  if (described) chef.push(described);
   return {
     network: { allowedDomains: [], deniedDomains: [], deniedResolvedAddresses: PRIVATE_NETWORKS },
     filesystem: {
@@ -96,6 +99,15 @@ function config(places: Required<SandboxPlaces>): SandboxRuntimeConfig {
 
 function packagedHelpers(): string {
   return fileURLToPath(new URL("../vendor", import.meta.resolve("@anthropic-ai/sandbox-runtime")));
+}
+
+/** The package.json that speaks for a file. */
+function packageOf(path: string): string | undefined {
+  for (let folder = dirname(path); ; folder = dirname(folder)) {
+    const found = join(folder, "package.json");
+    if (exists(found)) return found;
+    if (folder === dirname(folder)) return undefined;
+  }
 }
 
 function exists(path: string): boolean {
@@ -162,6 +174,7 @@ export class Sandbox {
       // its own copy: the original's folder stays out of sight
       const copy = join(work, "recipe.ts");
       writeFileSync(copy, readFileSync(recipe));
+      writeFileSync(join(work, "package.json"), '{ "type": "module" }'); // see packageOf's use
       const job = join(work, "job.json");
       writeFileSync(job, JSON.stringify({ ...ask, recipe: copy, work, api: this.#places.api }));
       await this.#spawn(work, job, { onLog, signal, timeoutMs, trusted });
