@@ -198,3 +198,38 @@ export default defineRecipe({
   await release("4");
   expect(told).toHaveLength(1);
 }, 100_000);
+
+test("server: going back to the version before is told to the window", async () => {
+  const text = `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defineRecipe } from "chef";
+export default defineRecipe({
+  name: "swing",
+  bin: { swing: "swing.cmd" },
+  version: () => "1",
+  build: ({ out }) => writeFileSync(join(out, "swing.cmd"), "", { mode: 0o755 }),
+});`;
+  fake.publish("swing", text);
+  await chef.site.refresh();
+  await chef.install("swing");
+  await chef.install("swing", { version: "2" });
+  const seen: (string | undefined)[] = [];
+  const events = request({ host: "127.0.0.1", port, path: "/api/events", headers: mine() }, (res) => {
+    let rest = "";
+    res.on("error", () => {}); // it is cut at the end
+    res.on("data", (chunk) => {
+      const parts = (rest + String(chunk)).split("\n\n");
+      rest = parts.pop()!;
+      for (const part of parts) {
+        const now = JSON.parse(part.replace(/^data: ?/, "")) as State;
+        seen.push(now.items.find((i) => i.name === "swing")?.installed);
+      }
+    });
+  });
+  events.on("error", () => {});
+  events.end();
+  await expect.poll(() => seen.at(-1), { timeout: 5000 }).toBe("2");
+  expect((await post("rollback", { name: "swing" })).status).toBe(200);
+  await expect.poll(() => seen.at(-1), { timeout: 5000 }).toBe("1");
+  events.destroy();
+}, 100_000);

@@ -404,8 +404,11 @@ export class Server {
       case "dismiss":
         this.#jobs = this.#jobs.filter((j) => j.id !== Number(body.job) || j.status === "running");
         break;
-      case "rollback":
-        return { notes: (await chef.rollback(name)).notes };
+      case "rollback": {
+        const { notes } = await chef.rollback(name);
+        this.#changed();
+        return { notes };
+      }
       case "uninstall":
         if (provider) this.#work(`${provider}/${name}`, "provider", () => chef.providers.uninstall(provider, name));
         else await chef.uninstall(name);

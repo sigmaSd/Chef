@@ -92,6 +92,7 @@ function badges(item: AppItem): HTMLElement[] {
   if (recipeWaits(item))
     add("Recipe changed", "warn", "The site has a new version of its recipe: look at it before taking it");
   if (item.origin === "own" && item.recipeChanged) add("Edited since installed", "warn");
+  if (onOlderBuild(item)) add("Older build", "warn", "It was made before its recipe changed");
   if (!item.supported) add("Not for this system");
   return found;
 }
@@ -145,6 +146,40 @@ function mainButton(item: AppItem): HTMLElement | undefined {
   if (item.hasUpdate) return button("Update", () => install(item), true);
   if (item.origin === "own" && item.recipeChanged) return button("Rebuild", () => install(item));
   return item.opens ? button("Open", () => api("open", { name: item.name })) : undefined;
+}
+
+/** On the older of two builds of one version: its recipe changed in between, and the user went back. */
+const onOlderBuild = (item: AppItem) => item.previousIsNewer && item.previous === item.installed;
+
+/** The way to the version used before this one, or back from it. */
+function otherVersion(item: AppItem): HTMLElement {
+  const { name, previous, previousIsNewer: newer } = item;
+  const same = previous === item.installed;
+  const label = same
+    ? newer
+      ? "Use the newer build"
+      : "Go back to the older build"
+    : `${newer ? "Return" : "Go back"} to ${previous}`;
+  const title = same
+    ? newer
+      ? `The ${previous} made with the recipe as it is now`
+      : `The ${previous} made before its recipe changed: it can lack what came since, like an icon or a menu entry`
+    : newer
+      ? ""
+      : `Back to ${previous}, and stay there`;
+  return h(
+    "button",
+    {
+      title,
+      class: same && newer ? "primary" : "",
+      onclick: act(async () => {
+        const { notes } = await api<{ notes: string[] }>("rollback", { name });
+        for (const note of notes) toast(note, "bad");
+        toast(`${name} is back at ${same ? `its ${newer ? "newer" : "older"} build of ` : ""}${previous}`);
+      }),
+    },
+    label,
+  );
 }
 
 /** "1.0", or "1.0 → 1.1" when there is an update. */
@@ -203,6 +238,7 @@ function row(item: AppItem): HTMLElement {
   const marks: Card["marks"] = [];
   if (item.installed !== undefined) marks.push({ text: versions(item.installed, item.latest, item.hasUpdate) });
   if (item.pinned !== undefined) marks.push({ text: "Pinned" });
+  if (onOlderBuild(item)) marks.push({ text: "Older build", kind: "warn" });
   if (!item.supported) marks.push({ text: "Not for this system" });
   if (recipeWaits(item)) marks.push({ text: "Recipe changed", kind: "warn" });
   if (item.installed !== undefined && item.origin === "own" && item.recipeChanged)
@@ -654,18 +690,7 @@ function appView(name: string): View {
         item.opens &&
           (item.hasUpdate || recipeWaits(item)) &&
           h("button", { onclick: act(() => api("open", { name })) }, "Open"),
-        item.previous !== undefined &&
-          h(
-            "button",
-            {
-              title: `Back to ${item.previous}, and stay there`,
-              onclick: act(async () => {
-                await api("rollback", { name });
-                toast(`${name} is back at ${item.previous}`);
-              }),
-            },
-            `Go back to ${item.previous}`,
-          ),
+        item.previous !== undefined && otherVersion(item),
         item.installed !== undefined &&
           h(
             "button",
@@ -855,17 +880,17 @@ function appView(name: string): View {
               class: "plain",
               onclick: act(async () => {
                 const answer = await dialog(
-                  "Go back to the site's recipe?",
-                  [h("p", {}, "Your changes to it are lost.")],
+                  item.installed === undefined ? `Delete your copy of "${name}"?` : "Go back to the site's recipe?",
+                  [h("p", {}, "Your changes to it are lost. The site's recipe stays in Discover.")],
                   [
                     { label: "Cancel", value: "" },
-                    { label: "Drop mine", value: "yes", class: "danger" },
+                    { label: "Delete mine", value: "yes", class: "danger" },
                   ],
                 );
                 if (answer) await api("discard", { name });
               }),
             },
-            "Use the site's",
+            item.installed === undefined ? "Delete my copy" : "Use the site's",
           ),
         own &&
           !item.onSite &&

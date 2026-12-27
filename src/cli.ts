@@ -340,9 +340,13 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
     }
 
     case "rollback": {
+      const { installed } = chef.item(one());
       const { build } = await chef.rollback(one());
       const stays = chef.store.choices(build.app).pinned !== undefined;
-      say(`${paint("green", "✓")} ${build.app} is back at ${build.version}`);
+      // a recipe that changed gives another build of the same version
+      const newer = !chef.item(build.app).previousIsNewer;
+      const same = installed === build.version ? `, its ${newer ? "newer" : "older"} build` : "";
+      say(`${paint("green", "✓")} ${build.app} is back at ${build.version}${same}`);
       if (stays) say(`It stays there until: chef unpin ${build.app}`);
       return 0;
     }

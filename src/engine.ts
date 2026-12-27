@@ -34,6 +34,8 @@ export type Item = {
   origin: "own" | "site";
   installed: string | undefined;
   previous: string | undefined;
+  /** The user went back: what `previous` names was built after the one in use. */
+  previousIsNewer: boolean;
   latest: string | undefined;
   pinned: string | undefined;
   group: string | undefined;
@@ -191,6 +193,7 @@ export class Chef {
 
   item(name: string): Item {
     const current = this.store.current(name);
+    const previous = this.store.previous(name);
     const recipe = this.library.find(name);
     const published = this.site.find(name);
     const choices = this.store.choices(name);
@@ -203,7 +206,8 @@ export class Chef {
       description: known?.description ?? current?.description.description ?? published?.description ?? "",
       origin,
       installed: current?.version,
-      previous: this.store.previous(name)?.version,
+      previous: previous?.version,
+      previousIsNewer: current !== undefined && previous !== undefined && previous.builtAt > current.builtAt,
       latest,
       pinned: choices.pinned,
       group: choices.group,

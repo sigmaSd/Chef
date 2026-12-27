@@ -73,6 +73,20 @@ test("engine: installs from the site, runs, updates, goes back, uninstalls", asy
   expect(run("greet")).toBe("greet 2.0/beta@3");
   expect(chef.item("greet").pinned).toBeUndefined();
 
+  // another build of the same version, once its recipe changed: which one is newer is told, their versions being the same
+  expect(chef.item("greet").previousIsNewer).toBe(false);
+  fake.publish("greet", recipe("greet", "1.0", "hello"));
+  await chef.site.refresh();
+  await chef.takeFromSite("greet");
+  await chef.install("greet", { version: "2.0/beta@3" });
+  expect(run("greet")).toBe("hello 2.0/beta@3");
+  await chef.rollback("greet");
+  expect(run("greet")).toBe("greet 2.0/beta@3");
+  expect(chef.item("greet")).toMatchObject({ installed: "2.0/beta@3", previous: "2.0/beta@3", previousIsNewer: true });
+  await chef.rollback("greet");
+  expect(run("greet")).toBe("hello 2.0/beta@3");
+  expect(chef.item("greet").previousIsNewer).toBe(false);
+
   await chef.install("greet", { version: "3.0" });
   expect(readdirSync(join(places.apps, "greet"))).toHaveLength(2); // the one in use, the one before
 
