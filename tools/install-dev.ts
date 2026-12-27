@@ -25,8 +25,8 @@ await writeFile(
 cd "${root}" || exit 1
 log="\${XDG_STATE_HOME:-$HOME/.local/state}/chef-dev-build.log"
 mkdir -p "$(dirname "$log")"
-# on failure the last build stays (see the log). The menu's PATH has no node; Chef itself is to see the PATH as it is
-( PATH="$HOME/.local/share/vite-plus/bin:$PATH"; node_modules/.bin/vp build && node_modules/.bin/vp pack ) > "$log" 2>&1
+# on failure the last build stays (see the log)
+{ node_modules/.bin/vp build && node_modules/.bin/vp pack; } > "$log" 2>&1
 exec node_modules/electron/dist/electron . "$@"
 `,
 );
