@@ -1,11 +1,15 @@
 # The site: new recipes and new versions are built twice on each system, then the pages and the index Chef reads are
 # published. The published index is also the record of what was verified: nothing is written to the repository.
+# Apple silicon machines can take an hour to come: apple-silicon.yml waits for one, and this runs again after it.
 name: Publish
 on:
   push:
     branches: [main]
   schedule:
     - cron: "23 */6 * * *"
+  workflow_run:
+    workflows: [Apple silicon]
+    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-2025, windows-11-arm]
     defaults:
       run:
         shell: bash
@@ -43,6 +47,7 @@ jobs:
     if: ${{ !cancelled() }} # a system that failed keeps what was verified before
     runs-on: ubuntu-24.04
     permissions:
+      actions: read # the results of apple-silicon.yml
       contents: read
       pages: write
       id-token: write
@@ -58,6 +63,16 @@ jobs:
         with:
           pattern: results-*
           path: results
+      - name: The last results from Apple silicon
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # only runs of this repository's own main: a pull request could bring its own workflow, with made up results
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/apple-silicon.yml/runs?branch=main&status=completed&per_page=30" --jq \
+            '[.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch") | select(.conclusion != "cancelled")][0].id // empty')
+          if [ -n "$id" ]; then
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n results-macos-15 -D results/results-macos-15 || echo "It has none"
+          fi
       - run: node chef/tools/site.ts index . results out --published "$SITE"
         env:
           GITHUB_TOKEN: ${{ github.token }} # to ask who wrote each recipe; no recipe runs here

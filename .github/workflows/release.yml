@@ -42,7 +42,8 @@ jobs:
         include:
           - { name: linux-x64, os: ubuntu-24.04, args: "--linux AppImage deb rpm --x64" }
           - { name: windows-x64, os: windows-2025, args: "--win nsis --x64" }
-          - { name: macos, os: macos-15, args: "--mac dmg zip --arm64 --x64" }
+          # an Intel Mac packages for both: the Apple silicon ones can take an hour to come
+          - { name: macos, os: macos-15-intel, args: "--mac dmg zip --arm64 --x64" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

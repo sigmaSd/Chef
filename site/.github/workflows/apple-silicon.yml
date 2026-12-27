@@ -1,0 +1,34 @@
+# What publish.yml does on the other systems, for Apple silicon: apart, so that nothing waits for its machines.
+# publish.yml runs again once this is done, and takes the results.
+name: Apple silicon
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "53 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apple-silicon
+  cancel-in-progress: true # the newest recipes are what matters
+env:
+  SITE: https://sigmasd.github.io/chef-recipes/
+jobs:
+  build:
+    name: macos-15
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/chef
+      - run: node chef/tools/site.ts build . results --published "$SITE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-macos-15
+          path: results
+          if-no-files-found: ignore
+          retention-days: 5

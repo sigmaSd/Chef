@@ -18,7 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        # an Intel Mac: the Apple silicon ones can take an hour to come
+        os: [ubuntu-24.04, windows-2025, macos-15-intel]
     defaults:
       run:
         shell: bash
