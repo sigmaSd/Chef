@@ -149,34 +149,33 @@ function mainButton(item: AppItem): HTMLElement | undefined {
   return item.opens ? button("Open", () => api("open", { name: item.name })) : undefined;
 }
 
-/** A list has little room: the version it goes to is enough, but where updates are the subject. */
-function versions({ installed = "", latest, hasUpdate }: { installed?: string; latest?: string; hasUpdate: boolean }) {
-  return hasUpdate ? `${tab === "updates" ? `${installed} ` : ""}→ ${latest}` : installed;
-}
+/** "1.0", or "1.0 → 1.1" when there is an update. */
+const versions = (installed: string, latest: string | undefined, hasUpdate: boolean) =>
+  hasUpdate ? `${installed} → ${latest}` : installed;
 
-type Tile = {
+type Card = {
   picture: HTMLElement;
   name: string;
-  version: string;
-  /** What there is to say, in the place of the version. */
-  note?: { text: string; kind: "warn" | "bad" | "" } | undefined;
-  about?: string | undefined;
   verified?: boolean;
-  title: string;
+  /** Beside the name: its version, and what is particular to it. */
+  marks: { text: string; kind?: "warn" | "bad" | undefined }[];
+  about: string;
+  commands: string[];
   job: Job | undefined;
   open: (event: Event) => void;
   action: HTMLElement | undefined;
 };
 
 /** One program in a list: all of it leads to its page, but its button. */
-function tile({ picture, name, version, note, about, verified, title, job, open, action }: Tile): HTMLElement {
+function card({ picture, name, verified, marks, about, commands, job, open, action }: Card): HTMLElement {
   const running = job?.status === "running" ? job : undefined;
   const p = running?.progress;
   const bar = running && h("progress", { max: 1, "aria-label": `Progress of ${name}` });
   if (bar && p && p.total > 0) bar.value = p.done / p.total;
+  const names = commands.join("  ");
   return h(
     "li",
-    { class: "row", title },
+    { class: running || action ? "row with-button" : "row" },
     picture,
     h(
       "button",
@@ -184,14 +183,14 @@ function tile({ picture, name, version, note, about, verified, title, job, open,
       h(
         "span",
         { class: "row-title" },
-        h("strong", {}, name),
-        verified && h("span", { class: "verified", role: "img", "aria-label": "Verified" }, icon("shield")),
-        about !== undefined && version && h("span", { class: "badge" }, version),
+        h("strong", { title: name }, name),
+        verified &&
+          h("span", { class: "verified", role: "img", "aria-label": "Verified", title: "Verified" }, icon("shield")),
+        ...marks.map((m) => h("span", { class: `mark ${m.kind ?? ""}`, title: m.text }, m.text)),
       ),
-      bar ??
-        (note
-          ? h("span", { class: `row-about ${note.kind}` }, note.text)
-          : h("span", { class: about === undefined ? "row-about version" : "row-about about" }, about ?? version)),
+      about && h("span", { class: "row-about", title: about }, about),
+      // the card's button is at the end of this line (style.css)
+      h("span", { class: "row-commands", title: names }, bar ?? names),
     ),
     running
       ? h("button", { class: "plain", onclick: act(() => api("stop", { job: running.id })) }, "Stop")
@@ -199,34 +198,26 @@ function tile({ picture, name, version, note, about, verified, title, job, open,
   );
 }
 
-/** `about`: with its description, where programs are chosen; otherwise its version, and what is particular to it. */
-function row(item: AppItem, about = false): HTMLElement {
+function row(item: AppItem): HTMLElement {
   const job = jobOf(item.name);
-  const version = about ? (item.installed === undefined ? "" : "Installed") : versions(item);
-  const note = (text: string, kind: "warn" | "bad" | "" = "") => ({ text, kind });
-  const notes =
-    job?.status === "failed"
-      ? note("Failed", "bad")
-      : !item.supported
-        ? note("Not for this system")
-        : recipeWaits(item) && !about
-          ? note("Changed", "warn")
-          : !about && item.installed !== undefined && item.origin === "own" && item.recipeChanged
-            ? note("Edited since installed", "warn")
-            : undefined;
-  return tile({
+  const marks: Card["marks"] = [];
+  if (item.installed !== undefined) marks.push({ text: versions(item.installed, item.latest, item.hasUpdate) });
+  if (item.pinned !== undefined) marks.push({ text: "Pinned" });
+  if (!item.supported) marks.push({ text: "Not for this system" });
+  if (recipeWaits(item)) marks.push({ text: "Recipe changed", kind: "warn" });
+  if (item.installed !== undefined && item.origin === "own" && item.recipeChanged)
+    marks.push({ text: "Edited", kind: "warn" });
+  if (job?.status === "failed") marks.push({ text: "Failed", kind: "bad" });
+  return card({
     picture: picture(item),
     name: item.name,
-    version: item.pinned === undefined || about ? version : `Stays at ${item.pinned}`,
-    note: notes,
-    about: about ? item.description || item.commands.join(", ") : undefined,
-    verified: about && item.siteVerified,
-    title: item.description || item.commands.join(", "),
+    verified: item.verified || (item.installed === undefined && item.siteVerified),
+    marks,
+    about: item.description,
+    commands: item.commands,
     job,
     open: () => open(item.name),
-    // nothing beside Install and the like where programs are chosen
-    action:
-      about && !item.hasUpdate && !recipeWaits(item) && item.installed !== undefined ? undefined : mainButton(item),
+    action: mainButton(item),
   });
 }
 
@@ -234,12 +225,14 @@ function row(item: AppItem, about = false): HTMLElement {
 function providedRow(item: Provided): HTMLElement {
   const job = jobOf(`${item.provider}/${item.name}`);
   const update = () => api("install", { provider: item.provider, name: item.name });
-  return tile({
+  const marks: Card["marks"] = [{ text: versions(item.version, item.latest, item.hasUpdate) }];
+  if (job?.status === "failed") marks.push({ text: "Failed", kind: "bad" });
+  return card({
     picture: letter(item.name),
     name: item.name,
-    version: versions({ ...item, installed: item.version }),
-    note: job?.status === "failed" ? { text: "Failed", kind: "bad" } : undefined,
-    title: item.description || item.commands.join(", "),
+    marks,
+    about: item.description,
+    commands: item.commands,
     job,
     open: act(() => providedDialog(item, job)),
     action: item.hasUpdate ? h("button", { class: "primary", onclick: act(update) }, "Update") : undefined,
@@ -329,8 +322,8 @@ async function providersDialog(): Promise<void> {
   }
 }
 
-function list(items: AppItem[], about = false): HTMLElement {
-  return h("ul", { class: about ? "list wide" : "list" }, ...items.map((item) => row(item, about)));
+function list(items: AppItem[]): HTMLElement {
+  return h("ul", { class: "list" }, ...items.map(row));
 }
 
 const empty = (title: string, text: string, ...more: HTMLElement[]) =>
@@ -433,7 +426,7 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
           h("button", { class: "primary", onclick: act(() => api("update-all")) }, `Update all ${ready.length}`),
       ),
       ...(items.length + theirs.length > 0
-        ? [h("ul", { class: "list wide" }, ...items.map((i) => row(i)), ...theirs.map(providedRow))]
+        ? [h("ul", { class: "list" }, ...items.map(row), ...theirs.map(providedRow))]
         : []),
       ...(items.length + theirs.length === 0 ? [empty(running ? "Looking…" : "Everything is up to date", "")] : []),
       ...(problems.length > 0
@@ -467,7 +460,7 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
         ),
       ];
     // what this computer can use first
-    return [list([...items.filter((i) => i.supported), ...items.filter((i) => !i.supported)], true)];
+    return [list([...items.filter((i) => i.supported), ...items.filter((i) => !i.supported)])];
   },
 };
 

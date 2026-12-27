@@ -245,7 +245,7 @@ main::-webkit-scrollbar {
   padding-block: 20px 32px;
 }
 .page.lists {
-  max-width: 1500px;
+  max-width: 1900px;
   padding-block: 14px 24px;
 }
 .section {
@@ -254,23 +254,19 @@ main::-webkit-scrollbar {
 
 /* as many columns as the window has room for */
 .list {
-  --column: 230px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(var(--column), 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 8px;
   padding: 0;
   list-style: none;
-}
-.list.wide {
-  --column: 310px;
 }
 .row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   min-width: 0;
-  padding: 0 10px;
+  padding: 2px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
@@ -278,14 +274,22 @@ main::-webkit-scrollbar {
 .row:hover {
   background: var(--hover);
 }
+/* at the end of the last line, so that the name and the description have all the width */
 .row > button:not(.row-text) {
-  position: relative; /* over the tile's own click, .row-text::after */
-  padding: 3px 10px;
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  min-width: 62px;
+  padding: 1px 10px;
+  font-size: 13px;
+}
+.row.with-button .row-commands {
+  padding-right: 72px;
 }
 .tile {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 46px;
+  height: 46px;
   object-fit: contain;
 }
 .tile.letter {
@@ -294,7 +298,7 @@ main::-webkit-scrollbar {
   border-radius: 9px;
   background: hsl(var(--hue) 45% var(--tile-l));
   color: hsl(var(--hue) 55% var(--tile-t));
-  font-size: 16px;
+  font-size: 21px;
   font-weight: 700;
   user-select: none;
 }
@@ -303,7 +307,9 @@ main::-webkit-scrollbar {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 0;
+  align-self: stretch;
+  gap: 2px;
+  padding: 7px 0;
   border: 0;
   border-radius: 0;
   background: none !important;
@@ -329,31 +335,44 @@ main::-webkit-scrollbar {
   gap: 6px;
   min-width: 0;
 }
+.row-title > strong {
+  font-size: 15px;
+}
 .row-title > strong,
-.row-about {
+.mark,
+.row-commands {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.row-about {
+.mark {
+  flex: 0 100 auto; /* the name is the last to be cut */
+  min-width: 3ch;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
-.row-about.about {
-  display: -webkit-box;
-  min-height: 3em;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-}
-.row-about.warn {
+.mark.warn {
   color: var(--warn);
 }
-.row-about.bad {
+.mark.bad {
   color: var(--danger);
 }
-.row-title .badge {
-  font-size: 11px;
+.row-about {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.row-commands {
+  margin-top: auto;
+  color: var(--accent);
+  font:
+    12px/22px ui-monospace,
+    monospace;
 }
 .verified {
   color: var(--ok);
@@ -361,7 +380,7 @@ main::-webkit-scrollbar {
 .row progress {
   width: 100%;
   height: 6px;
-  margin-block: 7px;
+  vertical-align: middle;
 }
 .version {
   color: var(--muted);
