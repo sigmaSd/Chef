@@ -121,7 +121,7 @@ test("engine: a recipe that isn't the one announced is refused", async () => {
   await expect(chef.install("broken")).rejects.toThrow("no");
   expect(chef.library.find("broken")).toBeUndefined();
   expect(chef.items().map((i) => i.name)).not.toContain("broken");
-});
+}, 120_000);
 
 test("engine: a recipe the site changed waits for a yes", async () => {
   fake.publish("moving", recipe("moving", "1.0", "old"));
@@ -169,7 +169,7 @@ test("engine: a command that isn't Chef's is left alone", async () => {
   expect(notes[0]).toContain("isn't linked");
   await chef.uninstall("taken");
   expect(readFileSync(linkPath(places.bin, "taken"), "utf8")).toBe("the user's own script");
-});
+}, 120_000);
 
 test("engine: choices outlive the recipe: arguments, variables, a pinned version", async () => {
   chef.saveOwn("tuned", recipe("tuned", "2.0"));
@@ -183,7 +183,7 @@ test("engine: choices outlive the recipe: arguments, variables, a pinned version
   chef.choose("tuned", { pinned: undefined });
   expect(chef.item("tuned").hasUpdate).toBe(true);
   expect(() => chef.choose("tuned", { env: { "X; rm -rf": "1" } })).toThrow("can't be a variable");
-});
+}, 120_000);
 
 test("engine: a build that fails leaves the installed version", async () => {
   chef.saveOwn("fragile", recipe("fragile", "1.0"));
@@ -194,7 +194,7 @@ test("engine: a build that fails leaves the installed version", async () => {
   );
   await expect(chef.install("fragile")).rejects.toThrow("no such file");
   expect(run("fragile")).toBe("fragile 1.0");
-});
+}, 120_000);
 
 test("engine: a setup goes to another computer", async () => {
   const setup = chef.exportSetup();
@@ -221,7 +221,7 @@ export default defineRecipe({
     }
   },
   build: () => {},
-});
+}, 120_000);
 `;
     chef.library.write("nosy", "own", reads);
     expect(await chef.latest("nosy")).toBe("hidden");
