@@ -8,11 +8,12 @@ const ROCM = /^llama-b\d+-bin-ubuntu-rocm-[\d.]+-x64\.tar\.gz$/;
 // The project stopped making them for Linux after this one (December 2026); newer ones are taken if it starts again
 const LAST = "b13468";
 
-async function builds(page = 1): Promise<string[]> {
-  const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30&page=${page}`);
-  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-  const releases = (await response.json()) as { tag_name: string; assets: { name: string }[] }[];
-  return releases.filter((r) => r.assets.some((a) => ROCM.test(a.name))).map((r) => r.tag_name);
+const hasOne = async (build: string) => (await github.assets(repo, build)).some((name) => ROCM.test(name));
+
+async function newest(): Promise<string> {
+  const builds = (await github.releases(repo)).filter((tag) => /^b\d+$/.test(tag));
+  for (const build of builds.slice(0, 3)) if (await hasOne(build)) return build;
+  return LAST;
 }
 
 const commands = ["llama-server", "llama-cli", "llama-bench", "llama-fit-params"];
@@ -25,8 +26,8 @@ export default defineRecipe({
   ...github.project(repo),
   bin: Object.fromEntries(commands.map((name) => [`llama.cpp-rocm-${name}`, name])),
   platforms: ["linux-x64"],
-  version: async () => (await builds())[0] ?? LAST,
-  versions: async ({ page }) => [...(await builds(page)), ...(page === 1 ? [LAST] : [])],
+  version: newest,
+  versions: async ({ page }) => (page === 1 ? [...new Set([await newest(), LAST])] : []),
   build: async ({ version, out }) => {
     const file = (await github.assets(repo, version)).find((name) => ROCM.test(name));
     if (!file) throw new Error(`${version} has no ROCm build for Linux`);

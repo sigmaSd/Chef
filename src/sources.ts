@@ -8,6 +8,21 @@ async function json(url: string): Promise<unknown> {
   return await response.json();
 }
 
+/**
+ * The ends of the links to `path` in a page of GitHub's, each once. Used before its API, which allows 60 questions an hour
+ * from an address, when many may share one. (Its feed, releases.atom, also has tags that no release was made of.)
+ * Links in the release's notes are written in full, so they aren't taken.
+ */
+async function linked(page: string, path: string): Promise<string[]> {
+  const response = await fetch(page, { headers });
+  if (!response.ok) throw new Error(`${page} answered ${response.status}`);
+  const links = [...(await response.text()).matchAll(/href="(\/[^"]+)"/g)]
+    .map((m) => m[1]!)
+    .filter((link) => link.toLowerCase().startsWith(path.toLowerCase()))
+    .map((link) => decodeURIComponent(link.slice(path.length).replaceAll("&amp;", "&")));
+  return [...new Set(links)];
+}
+
 export const github = {
   /** The tag of the release GitHub calls "latest". Read from a redirect: the API allows 60 questions an hour. */
   async latest(repo: string): Promise<string | undefined> {
@@ -19,12 +34,23 @@ export const github = {
   },
   /** The releases' tags, newest first, 30 a page. */
   async releases(repo: string, { page = 1 }: { page?: number } = {}): Promise<string[]> {
-    const list = await json(`https://api.github.com/repos/${repo}/releases?page=${page}&per_page=30`);
+    // the site shows 10 at a time
+    const pages = [page * 3 - 2, page * 3 - 1, page * 3].map((n) =>
+      linked(`https://github.com/${repo}/releases?page=${n}`, `/${repo}/releases/tag/`),
+    );
+    const tags = [...new Set((await Promise.all(pages)).flat())];
+    if (tags.length > 0 || page > 1) return tags;
+    // none, or the page isn't written as it was
+    const list = await json(`https://api.github.com/repos/${repo}/releases?per_page=30`);
     return (list as { tag_name: string }[]).map((r) => r.tag_name);
   },
   /** The names of a release's files. */
   async assets(repo: string, tag: string): Promise<string[]> {
-    const release = await json(`https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
+    const id = encodeURIComponent(tag);
+    const page = `https://github.com/${repo}/releases/expanded_assets/${id}`;
+    const files = await linked(page, `/${repo}/releases/download/${id}/`);
+    if (files.length > 0) return files;
+    const release = await json(`https://api.github.com/repos/${repo}/releases/tags/${id}`);
     return (release as { assets: { name: string }[] }).assets.map((a) => a.name);
   },
   /** What most recipes say of a project, to spread in one: its page, its versions and their notes. */

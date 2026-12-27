@@ -325,7 +325,11 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
   installed() {
     const items = matching(state.items);
     const theirs = provided();
-    if (state.items.length + state.provided.length === 0)
+    const coming = matching(state.site).filter((i) => {
+      const job = i.installed === undefined && !state.items.some((o) => o.name === i.name) && jobOf(i.name);
+      return job && job.kind === "install" && job.status !== "done";
+    });
+    if (state.items.length + state.provided.length + coming.length === 0)
       return [
         empty(
           "Nothing installed yet",
@@ -338,7 +342,7 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
           ),
         ),
       ];
-    if (items.length + theirs.length === 0)
+    if (items.length + theirs.length + coming.length === 0)
       return [empty("Nothing found", `No installed program matches "${search.value}".`)];
     const installed = items.filter((i) => i.installed !== undefined);
     const groups = [...new Set(installed.map((i) => i.group ?? ""))].sort();
@@ -346,6 +350,7 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
       ...(groups.length > 1 ? [h("h2", { class: "section" }, group || "Others")] : []),
       list(installed.filter((i) => (i.group ?? "") === group)),
     ]);
+    if (coming.length > 0) parts.unshift(h("h2", { class: "section" }, "On the way"), list(coming));
     const others = items.filter((i) => i.installed === undefined);
     for (const from of new Set(theirs.map((p) => p.provider)))
       parts.push(
