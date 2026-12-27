@@ -3,7 +3,7 @@
 name: Check
 on:
   push:
-    branches: [master, node-electron]
+    branches: [master]
   pull_request:
 permissions:
   contents: read
