@@ -83,7 +83,10 @@ export function recipePage(recipe: Published, text: string): string {
   const code = pieces(text)
     .map((p) => (p.class ? `<span class="${p.class}">${esc(p.text)}</span>` : esc(p.text)))
     .join("");
-  const updated = recipe.updatedAt ? ` · changed ${new Date(recipe.updatedAt).toISOString().slice(0, 10)}` : "";
+  const about = [
+    recipe.author && `By ${esc(recipe.author)}`,
+    recipe.updatedAt && `Changed ${new Date(recipe.updatedAt).toISOString().slice(0, 10)}`,
+  ].filter(Boolean);
   const homepage = recipe.homepage
     ? `<p><a href="${esc(recipe.homepage)}" rel="nofollow noopener">${esc(recipe.homepage.replace(/^https?:\/\//, ""))}</a></p>`
     : "";
@@ -101,7 +104,7 @@ ${homepage}
 ${systems.join("\n")}
 </ul>
 <h2>Recipe</h2>
-<p class="muted">By ${esc(recipe.author)}${updated} · <a href="https://github.com/${RECIPES_REPO}/blob/main/recipes/${name}.ts">on GitHub</a></p>
+<p class="muted">${about.map((part) => `${part} · `).join("")}<a href="https://github.com/${RECIPES_REPO}/blob/main/recipes/${name}.ts">on GitHub</a></p>
 <pre class="code" tabindex="0">${code}</pre>`,
   );
 }

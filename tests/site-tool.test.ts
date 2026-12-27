@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import type { Published } from "../src/site.ts";
 import { mainPage, recipePage } from "../tools/site-pages.ts";
-import { merge, recipesOf, type Result } from "../tools/site.ts";
+import { historyOf, merge, recipesOf, type Result } from "../tools/site.ts";
 import { fileURLToPath } from "node:url";
 
 const [A, B, OUT] = ["a", "b", "c"].map((c) => c.repeat(64)) as [string, string, string];
@@ -52,4 +52,14 @@ test("site: what recipes say can't become part of the pages", () => {
 
 test("site: every file in recipes/ is one", () => {
   expect(recipesOf(fileURLToPath(new URL("../site/", import.meta.url))).length).toBeGreaterThan(18);
+});
+
+test("site: an author is their GitHub name, never the one in the commit", () => {
+  const commit = (date: string) => ({ author: { name: "Real Name" }, committer: { name: "Real Name", date } });
+  const last = { author: { login: "other" }, commit: commit("2026-12-02T00:00:00Z") };
+  expect(historyOf([last, { author: { login: "sigmaSd" }, commit: commit("2026-12-01T00:00:00Z") }])).toEqual({
+    author: "sigmaSd",
+    updatedAt: Date.parse("2026-12-02T00:00:00Z"),
+  });
+  expect(historyOf([{ author: null, commit: commit("2026-12-01T00:00:00Z") }]).author).toBe("");
 });

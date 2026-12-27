@@ -7,7 +7,6 @@
 //     Makes the site: the index Chef reads, the recipes, and their pages. What was verified before is taken from the
 //     published index, which is the only record of it.
 
-import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,20 +146,31 @@ export function merge(
   });
 }
 
-/** Who first published a recipe, and when it last changed. */
-function history(repository: string, name: string): { author: string; updatedAt: number } {
-  const log = execFileSync("git", ["log", "--format=%an%x09%ct", "--", `recipes/${name}.ts`], {
-    cwd: repository,
-    encoding: "utf8",
-  });
-  const commits = log.trim().split("\n");
+/**
+ * Who first published a recipe, by their GitHub name, and when it last changed. Never the name in the commit, which can be
+ * someone's real one: a commit GitHub knows no account for gives no author.
+ */
+export function historyOf(commits: unknown): { author: string; updatedAt: number } {
+  const list = commits as { author?: { login?: string } | null; commit: { committer: { date: string } } }[];
   return {
-    author: commits.at(-1)?.split("\t")[0] ?? "",
-    updatedAt: Number(commits[0]?.split("\t")[1] ?? 0) * 1000,
+    author: list.at(-1)?.author?.login ?? "",
+    updatedAt: list[0] ? Date.parse(list[0].commit.committer.date) : 0,
   };
 }
 
-function index(repository: string, results: string, out: string, before: Published[]) {
+async function history(name: string): Promise<{ author: string; updatedAt: number }> {
+  const { GITHUB_REPOSITORY: repository, GITHUB_TOKEN: token } = process.env;
+  if (!repository) return { author: "", updatedAt: 0 }; // tried by hand
+  const query = new URLSearchParams({ path: `recipes/${name}.ts`, per_page: "100" });
+  const response = await fetch(`https://api.github.com/repos/${repository}/commits?${query}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error(`GitHub answered ${response.status} for the history of ${name}`);
+  return historyOf(await response.json());
+}
+
+async function index(repository: string, results: string, out: string, before: Published[]) {
   const recipes = recipesOf(repository);
   const read = existsSync(results)
     ? readdirSync(results, { recursive: true, encoding: "utf8" })
@@ -168,13 +178,8 @@ function index(repository: string, results: string, out: string, before: Publish
         .map((file) => JSON.parse(text(join(results, file))) as Result)
     : [];
   // through the same reading as Chef's: what it would leave out isn't published
-  const list = readIndex({
-    recipes: merge(
-      recipes.map((r) => ({ ...r, ...history(repository, r.name) })),
-      read,
-      before,
-    ),
-  });
+  const dated = await Promise.all(recipes.map(async (r) => ({ ...r, ...(await history(r.name)) })));
+  const list = readIndex({ recipes: merge(dated, read, before) });
   mkdirSync(join(out, "r"), { recursive: true });
   writeFileSync(join(out, "index.json"), JSON.stringify({ recipes: list }));
   writeFileSync(join(out, "style.css"), STYLE);
@@ -204,7 +209,7 @@ async function main() {
     const failed = await build(repository, results, only, before);
     process.exit(failed > 0 && values.strict ? 1 : 0);
   }
-  if (command === "index" && repository && results && out) return index(repository, results, out, before);
+  if (command === "index" && repository && results && out) return await index(repository, results, out, before);
   throw new Error("See the top of tools/site.ts");
 }
 if (import.meta.url === pathToFileURL(process.argv[1]!).href) await main();
