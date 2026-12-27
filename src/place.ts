@@ -61,9 +61,10 @@ export function copyPrograms(paths: Paths, version: string, from: string = here)
     const [source, target] = [join(from, file), join(to, file)];
     if (same(source, target)) continue;
     mkdirSync(dirname(target), { recursive: true });
-    copyFileSync(source, `${target}.new`);
-    if (process.platform !== "win32" && file.startsWith("vendor")) chmodSync(`${target}.new`, 0o755);
-    renameSync(`${target}.new`, target);
+    const fresh = `${target}.${process.pid}`; // the window and a command may both do this
+    copyFileSync(source, fresh);
+    if (process.platform !== "win32" && file.startsWith("vendor")) chmodSync(fresh, 0o755);
+    renameSync(fresh, target);
   }
   mkdirSync(join(to, "vendor"), { recursive: true }); // empty on macOS, but there
   for (const old of readdirSync(to)) if (old.endsWith(".mjs") && !programs.includes(old)) rmSync(join(to, old));

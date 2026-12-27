@@ -1,0 +1,93 @@
+# A v* tag: the installers for every system, attached to that tag's GitHub release, with the hand-written
+# notes (docs/releases/<tag>.md). Installers not signed (see shell/electron/builder.yml), macOS ad-hoc.
+# The release is a draft while the builds upload, and published only when all of them succeeded.
+# The update files (latest-linux.yml, latest.yml, latest-mac.yml, *.blockmap) go up with the packages: the
+# apps read them to update.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tag matches package.json's version
+        run: |
+          v=$(node -p "require('./package.json').version")
+          test "${GITHUB_REF_NAME}" = "v$v" || { echo "tag ${GITHUB_REF_NAME} ≠ package.json v$v"; exit 1; }
+      - name: Create the draft release (the build jobs upload into it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # the notes are written by hand (docs/releases/<tag>.md): no notes, no release
+        run: |
+          node tools/release-notes.ts "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft \
+            --title "Chef ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
+
+  build:
+    needs: release
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04, args: "--linux AppImage deb rpm --x64" }
+          - { name: windows-x64, os: windows-2025, args: "--win nsis --x64" }
+          - { name: macos, os: macos-15, args: "--mac dmg zip --arm64 --x64" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: rpm tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: pnpm install --frozen-lockfile
+      - name: What the sandbox needs (Linux)
+        if: runner.os == 'Linux'
+        # Ubuntu lets only the programs it knows make user namespaces, which bubblewrap is built on
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: What the sandbox needs (Windows)
+        if: runner.os == 'Windows'
+        # the account recipes run as; without the step that would let it read the user's profile
+        run: pnpm exec srt windows-install --skip-profile-grant
+      - name: Fetch Electron's runtime
+        run: |
+          ELECTRON_RUN_AS_NODE=1 pnpm exec electron -e "console.log(process.versions.node)"
+      - run: pnpm exec vp build && pnpm exec vp pack
+      - run: pnpm exec vp test
+      - name: Package
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false" # no signing certificate looked for
+        run: pnpm exec electron-builder --config shell/electron/builder.yml ${{ matrix.args }} --publish never
+      - name: Attach the packages to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # never a bare *.yml: it would upload builder-debug.yml too
+        run: |
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" dist/packages/*.{AppImage,deb,rpm,exe,dmg,zip,blockmap} dist/packages/latest*.yml --clobber
+
+  publish:
+    needs: [build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish the release, now that every system's packages are in it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false --latest

@@ -150,20 +150,22 @@ async function main(): Promise<void> {
   );
 
   let stopped = false;
+  // what is under way ends or is dropped: an installed version is never half replaced (src/engine.ts)
+  const stop = async () => {
+    server.stopJobs();
+    await Promise.race([chef.stop().catch(() => {}), new Promise((done) => setTimeout(done, 5000))]);
+    stopped = true;
+    http.server.closeAllConnections();
+  };
   app.on("before-quit", (event) => {
     quitting = true;
     if (stopped) return;
     event.preventDefault();
-    // what is under way ends or is dropped: an installed version is never half replaced (src/engine.ts)
-    server.stopJobs();
-    void Promise.race([chef.stop(), new Promise((done) => setTimeout(done, 5000))]).finally(() => {
-      stopped = true;
-      http.server.closeAllConnections();
-      app.quit();
-    });
+    void stop().then(() => app.quit());
   });
-  // srt listens to these for its own cleaning, and Node then no longer quits by itself
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => app.quit());
+  // srt listens to these for its own cleaning, and Node then no longer quits by itself. The window isn't asked: at the end
+  // of a session its processes may be gone already, and it would never answer
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void stop().then(() => app.exit(0)));
   if (DEV) console.log(`Chef: ${entryUrl(port, secret)}`);
   if (NO_WINDOW) return;
   window = createWindow(origin, join(APP_DIR, "app", "icon.png"));

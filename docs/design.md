@@ -63,3 +63,27 @@ groups instead (Linux paths; each system's own elsewhere):
 | `~/.cache/chef/` | downloads and work folders, safe to delete |
 
 One folder per version gives rollback, and an update that fails leaves the old one in place.
+
+## The site
+
+`sigmaSd/chef-recipes` holds only recipes; its workflow runs `tools/site.ts` from this repository. Every six hours it asks
+each recipe for its latest version, builds what is new twice on each system, and publishes the pages and `index.json`.
+That index is the only record of what was verified: no workflow writes to the repository. GitHub mails the owner when a
+recipe starts failing, once.
+
+Publishing from Chef opens GitHub's own page with the recipe in it: Chef holds no account or token.
+
+## Updates of programs
+
+Chef asks hourly while it runs, and stays running when its window is closed if the user chose so. Each new version is
+told once. Nothing is installed without a click. `github` in recipes reads GitHub's pages, not its API: that allows 60
+questions an hour from an address.
+
+## Other package managers
+
+A provider is a command that answers JSON lines (`src/providers.ts`), the same protocol as in the Chef before: the ones
+written for it work unchanged. They are the user's own commands, so they aren't sandboxed.
+
+## The editor
+
+CodeMirror, not Monaco: a tenth of the size, and recipes are one small file. It completes what `"chef"` exports.

@@ -19,7 +19,7 @@ linux:
   target: [AppImage, deb, rpm]
   category: System
   icon: app/icon.png
-  executableName: chef
+  executableName: chef-app # `chef` is the command, which the app puts in the user's own folder
   maintainer: sigmaSd
   synopsis: Installs programs from recipes
   description: Installs the programs no package manager carries, from small TypeScript recipes, and keeps them up to date.

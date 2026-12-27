@@ -50,13 +50,30 @@ export function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
+/**
+ * Does it again while another Chef has the database locked, for 5 seconds: SQLite's own waiting (`timeout`) leaves out the
+ * change of journal, which two that start together both make.
+ */
+function patiently(work: () => void): void {
+  for (let tries = 0; ; tries++) {
+    try {
+      return work();
+    } catch (error) {
+      const { errcode } = error as { errcode?: number };
+      if (errcode === undefined || (errcode & 0xff) !== 5 || tries === 100) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 export class Store {
   #db: DatabaseSync;
 
   constructor(folder: string) {
     mkdirSync(folder, { recursive: true });
     this.#db = new DatabaseSync(join(folder, "chef.db"), { timeout: 5000 });
-    this.#db.exec(`
+    patiently(() =>
+      this.#db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS builds (
         app TEXT NOT NULL, folder TEXT NOT NULL, version TEXT NOT NULL, recipe_hash TEXT NOT NULL,
@@ -69,7 +86,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS edits (app TEXT PRIMARY KEY, base TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS descriptions (recipe_hash TEXT PRIMARY KEY, description TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-    `);
+    `),
+    );
   }
 
   close(): void {

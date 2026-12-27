@@ -88,9 +88,12 @@ async function build(repository: string, results: string, only: string[] | undef
         else {
           result.version = await chef.latest(recipe.name);
           const known = before.find((p) => p.name === recipe.name && p.hash === recipe.hash);
-          if (known?.locks.some((l) => l.platform === platform && l.version === result.version))
+          const lock = known?.locks.find((l) => l.platform === platform && l.version === result.version);
+          if (lock) {
+            // said again: the index step may be served an older index than this one was
+            result.output = lock.output;
             told = `${result.version} was verified already`;
-          else {
+          } else {
             const first = await chef.test(recipe.name, { version: result.version });
             const second = await chef.test(recipe.name, { version: result.version });
             if (first.outputHash === second.outputHash) {
