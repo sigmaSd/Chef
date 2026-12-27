@@ -1,8 +1,8 @@
 // Chef itself, for the `chef` command and the window: finds recipes, asks them their version, builds them in the sandbox,
 // checks what they made, and puts it in place. An installed version is never touched before the new one is complete.
 
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "./files.ts";
 import { checkChoices, checkDescription, type Description, isVersion, supports } from "./check.ts";
 import { type Draft, readProject, writeProbe, writeRecipe } from "./draft.ts";
 import { Library, type RecipeFile } from "./library.ts";

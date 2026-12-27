@@ -2,9 +2,8 @@
 // and which files are programs; not dates or owners, which differ from one build to the next.
 
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, readdir, readlink } from "node:fs/promises";
 import { join, posix } from "node:path";
+import { createReadStream, lstat, readdir, readlink } from "./files.ts";
 
 /** One line per entry: what the output's hash is made of, and what a mismatch is explained with. */
 export type Manifest = Record<string, string>;

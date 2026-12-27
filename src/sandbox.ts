@@ -5,19 +5,11 @@
 import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { rmSync } from "./files.ts";
 import type { Job } from "./runner.ts";
 import { PROGRESS } from "./progress.ts";
 
@@ -54,7 +46,8 @@ const said = (tail: string) =>
     .trim();
 
 // Electron as plain Node; and fetch() through srt's proxy, or the user's own
-const vars = { ELECTRON_RUN_AS_NODE: "1", NODE_USE_ENV_PROXY: "1" };
+// no asar: an app.asar is a file like any other to a recipe (src/files.ts)
+const vars = { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1", NODE_USE_ENV_PROXY: "1" };
 
 // Node otherwise looks at every folder above a file, to follow links: Windows keeps the user's own from the sandbox, and
 // Chef's folders are in there

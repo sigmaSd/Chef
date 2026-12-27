@@ -120,7 +120,7 @@ function desktop(raw: unknown, bin: Record<string, string>): DesktopEntry {
   if (icon !== undefined && (!isInside(icon) || !/\.(svg|png)$/i.test(icon)))
     throw new Problem("desktop.icon must be an svg or png in out");
   const id = d.id === undefined ? undefined : text(d.id, "desktop.id");
-  if (id !== undefined && !/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/.test(id)) throw new Problem("desktop.id is wrong");
+  if (id !== undefined && !/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(id)) throw new Problem("desktop.id is wrong");
   const starts = d.bin === undefined ? undefined : text(d.bin, "desktop.bin");
   if (starts !== undefined && !Object.hasOwn(bin, starts)) throw new Problem(`desktop.bin: no command "${starts}"`);
   return {

@@ -1,5 +1,6 @@
 import { scratch } from "./_env.ts";
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { checkDescription, isInside, isRecipeName } from "../src/check.ts";
@@ -81,5 +82,20 @@ test("check: a description is read, and a wrong one says what is wrong", () => {
   wrong({ bin: { "../x": "x" } }, "can't be a command's name");
   wrong({ env: { "A=B": "x" } }, "can't be a variable");
   wrong({ desktop: { id: "../../x" } }, "desktop.id");
+  // a Java program's window has such a name
+  expect(checkDescription({ name: "app", bin: ["app"], desktop: { id: "app-Main" } }).desktop?.id).toBe("app-Main");
   wrong({ desktop: { icon: "/etc/passwd" } }, "desktop.icon");
+});
+
+const electron = join(import.meta.dirname, "../node_modules/electron/dist/electron");
+
+test.runIf(existsSync(electron))("output: under Electron, an app.asar is a file like any other", async () => {
+  const out = output();
+  writeFileSync(join(out, "app.asar"), "not even a real one");
+  const read = `import(process.argv[1]).then(async (o) => console.log(o.hashManifest(await o.readOutput(process.argv[2]))))`;
+  const told = execFileSync(electron, ["-e", read, join(import.meta.dirname, "../src/output.ts"), out], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    encoding: "utf8",
+  });
+  expect(told.trim()).toBe(hashManifest(await readOutput(out)));
 });
