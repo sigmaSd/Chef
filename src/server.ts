@@ -99,6 +99,9 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+/** The window can stay open for days. */
+const CHECK_EVERY = 6 * 60 * 60 * 1000;
+
 class BadRequest extends Error {}
 
 export class Server {
@@ -110,18 +113,22 @@ export class Server {
   #needs: Need[] = [];
   #checkedAt: number | undefined;
   #update: State["update"];
+  #timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(options: ServerOptions) {
     this.#o = options;
   }
 
-  /** Reads what the computer lacks, and looks for updates; without waiting. */
+  /** Reads what the computer lacks, and looks for updates, now and every few hours; without waiting. */
   start(): void {
     void this.#readNeeds();
     this.check();
+    this.#timer = setInterval(() => this.check(), CHECK_EVERY);
+    this.#timer.unref();
   }
 
   stopJobs(): void {
+    clearInterval(this.#timer);
     for (const abort of this.#aborts.values()) abort.abort();
   }
 

@@ -24,6 +24,8 @@ export type Published = {
   hash: string;
   updatedAt: number;
   locks: Lock[];
+  /** Systems where its latest version didn't build when last tried: the project changed something, most likely. */
+  failing: Platform[];
 };
 
 const isHash = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -52,6 +54,7 @@ export function readIndex(raw: unknown): Published[] {
       platforms: Array.isArray(r.platforms) ? (r.platforms.map(line) as Platform[]) : undefined,
       hash,
       updatedAt: Number(r.updatedAt) || 0,
+      failing: Array.isArray(r.failing) ? (r.failing.map(line) as Platform[]) : [],
       locks: (Array.isArray(r.locks) ? (r.locks as Record<string, unknown>[]) : []).flatMap((l) =>
         l && isVersion(l.version) && isHash(l.output) && typeof l.platform === "string"
           ? { recipe: hash, version: l.version, platform: l.platform as Platform, output: l.output }

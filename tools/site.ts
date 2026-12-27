@@ -1,8 +1,8 @@
 // The checks of the recipes' repository (site/), run by its workflows:
 //
-//   node tools/site.ts build <repository> <results> [--only a,b] [--published <address>] [--strict]
+//   node tools/site.ts build <repository> <results> [--only a,b] [--published <address>]
 //     Builds each recipe twice in the sandbox, on this system, and writes down what it makes. With --published, what that
-//     site has a lock for is skipped. --strict: a recipe that fails fails the command (pull requests).
+//     site has a lock for is skipped. Fails when a recipe does, unless that site says already that it does.
 //   node tools/site.ts index <repository> <results> <out> [--published <address>]
 //     Makes the site: the index Chef reads, the recipes, and their pages. What was verified before is taken from the
 //     published index, which is the only record of it.
@@ -103,7 +103,9 @@ async function build(repository: string, results: string, only: string[] | undef
           }
         }
       } catch (error) {
-        failed++;
+        // GitHub writes to the owner when a run fails: once is enough for each recipe that breaks
+        if (!before.some((p) => p.name === recipe.name && p.hash === recipe.hash && p.failing.includes(platform)))
+          failed++;
         result.error = (error as Error).message;
         told = `✗ ${result.error}`;
       }
@@ -141,8 +143,12 @@ export function merge(
       count.set(l.platform, (count.get(l.platform) ?? 0) + 1);
       return count.get(l.platform)! <= KEPT;
     });
+    const failing = [
+      ...(known?.failing ?? []).filter((platform) => !mine.some((r) => r.platform === platform)),
+      ...mine.filter((r) => r.error).map((r) => r.platform),
+    ];
     const { description, homepage, commands, platforms } = said;
-    return { name, description, homepage, author, commands, platforms, hash, updatedAt, locks: kept };
+    return { name, description, homepage, author, commands, platforms, hash, updatedAt, locks: kept, failing };
   });
 }
 
@@ -200,14 +206,14 @@ async function main() {
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(1));
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { only: { type: "string" }, published: { type: "string" }, strict: { type: "boolean" } },
+    options: { only: { type: "string" }, published: { type: "string" } },
   });
   const [command, repository, results, out] = positionals;
   const before = await published(values.published);
   if (command === "build" && repository && results) {
     const only = values.only === undefined ? undefined : values.only.split(",").filter(Boolean);
     const failed = await build(repository, results, only, before);
-    process.exit(failed > 0 && values.strict ? 1 : 0);
+    process.exit(failed > 0 ? 1 : 0);
   }
   if (command === "index" && repository && results && out) return await index(repository, results, out, before);
   throw new Error("See the top of tools/site.ts");

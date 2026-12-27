@@ -28,4 +28,4 @@ jobs:
       - uses: ./.github/actions/chef
       - run: |
           changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- 'recipes/*.ts' | sed 's|^recipes/||; s|\.ts$||' | paste -sd, -)
-          node chef/tools/site.ts build . results --strict --only "$changed"
+          node chef/tools/site.ts build . results --only "$changed"

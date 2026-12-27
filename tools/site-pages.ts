@@ -52,7 +52,9 @@ search.addEventListener("input", () => {
 
 export function mainPage(recipes: Published[]): string {
   const rows = recipes.map(
-    (r) => `<li><a href="r/${esc(r.name)}.html"><strong>${esc(r.name)}</strong> <small>${esc(latest(r) ?? "")}</small>
+    (
+      r,
+    ) => `<li><a href="r/${esc(r.name)}.html"><strong>${esc(r.name)}</strong> <small>${esc(latest(r) ?? "")}</small>${r.failing.length > 0 ? ' <small class="bad">needs a fix</small>' : ""}
 <span>${esc(r.description)}</span></a></li>`,
   );
   return page(
@@ -76,6 +78,8 @@ export function recipePage(recipe: Published, text: string): string {
   const systems = platforms.flatMap((platform) => {
     if (!SYSTEMS[platform]) return [];
     const lock = recipe.locks.find((l) => l.platform === platform);
+    if (recipe.failing.includes(platform))
+      return `<li class="bad" title="The project changed something: the recipe needs a fix">${SYSTEMS[platform]} <small>latest version fails${lock ? `, ${esc(lock.version)} verified` : ""}</small></li>`;
     return lock
       ? `<li class="ok" title="Built twice, with the same files">${SYSTEMS[platform]} <small>${esc(lock.version)} verified</small></li>`
       : `<li>${SYSTEMS[platform]} <small>not verified</small></li>`;
@@ -111,14 +115,14 @@ ${systems.join("\n")}
 
 export const STYLE = `:root {
   --bg: #f5f6f8; --panel: #fff; --text: #1d2330; --muted: #646c7a; --line: #e3e6eb; --accent: #17798b;
-  --ok: #1c7a45; --ok-soft: #e4f5ea; --chip: #eceef2;
+  --bad: #c0362c; --ok: #1c7a45; --ok-soft: #e4f5ea; --chip: #eceef2;
   --string: #1c7a45; --keyword: #9333a8; --number: #b04a00; --call: #1a62b8; --name: #17798b;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #15181e; --panel: #1d2129; --text: #e4e7ec; --muted: #9aa3b2; --line: #2f3440; --accent: #3db4c8;
-    --ok: #47cd89; --ok-soft: #15301f; --chip: #2b303a;
+    --bad: #f97066; --ok: #47cd89; --ok-soft: #15301f; --chip: #2b303a;
     --string: #7fd1a0; --keyword: #d79bf0; --number: #f3a873; --call: #82b8ff; --name: #6fd0de;
   }
 }
@@ -148,6 +152,8 @@ pre { margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--panel);
 .systems li { padding: 5px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--panel); }
 .systems .ok { border-color: transparent; background: var(--ok-soft); }
 .systems .ok small { color: var(--ok); }
+.bad, .systems .bad small { color: var(--bad); }
+.systems .bad { border-color: var(--bad); color: inherit; }
 .t-comment { color: var(--muted); font-style: italic; }
 .t-string { color: var(--string); }
 .t-keyword { color: var(--keyword); }

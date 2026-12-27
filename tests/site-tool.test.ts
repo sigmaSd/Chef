@@ -32,6 +32,16 @@ test("site: new results come over the old, a changed recipe starts anew", () => 
   expect(merge([{ ...recipe, hash: B }], [result("7", { hash: B, output: undefined })], list)[0]!.locks).toEqual([]);
 });
 
+test("site: a recipe that stops building is told, until it builds again", () => {
+  const first = merge([recipe], [result("1")], []);
+  const broken = merge([recipe], [result("2", { output: undefined, error: "404" })], first);
+  expect(broken[0]).toMatchObject({ failing: ["linux-x64"], locks: [{ version: "1" }] });
+  expect(recipePage(broken[0]!, "")).toContain("latest version fails, 1 verified");
+  // no news from that system changes nothing
+  expect(merge([recipe], [result("2", { platform: "macos-arm64" })], broken)[0]!.failing).toEqual(["linux-x64"]);
+  expect(merge([recipe], [result("2")], broken)[0]!.failing).toEqual([]);
+});
+
 test("site: what recipes say can't become part of the pages", () => {
   const evil = `<img src=x onerror="alert(1)">'&`;
   const bad: Published = {
@@ -41,6 +51,7 @@ test("site: what recipes say can't become part of the pages", () => {
     author: evil,
     commands: [evil],
     locks: [],
+    failing: [],
     homepage: `https://a.example/"onclick="x`,
   };
   for (const html of [mainPage([bad]), recipePage(bad, `// ${evil}</pre><script>alert(1)</script>`)]) {
