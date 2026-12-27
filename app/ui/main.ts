@@ -871,7 +871,8 @@ function appView(name: string): View {
 // ---- the recipe editor
 
 function editorView(name: string | undefined, text: string): View {
-  let saved = name === undefined ? "" : text;
+  // a recipe drafted from a link is to be kept, the empty one isn't
+  let saved = name === undefined && text !== EMPTY_RECIPE ? "" : text;
   const title = h("input", {
     class: "recipe-name",
     value: name ?? "my-app",
@@ -1178,6 +1179,18 @@ function draw(): void {
   drawBanners();
 }
 
+let leaving = false;
+/** Ends Chef, the one in the background too. Only unsaved changes to a recipe are asked about. */
+async function quit(): Promise<void> {
+  if (leaving) return;
+  leaving = true;
+  try {
+    if (!view?.leave || (await view.leave())) await api("quit");
+  } finally {
+    leaving = false;
+  }
+}
+
 async function menu(): Promise<void> {
   document.querySelector(".menu")?.remove();
   const item = (label: string, work: () => unknown) =>
@@ -1203,6 +1216,8 @@ async function menu(): Promise<void> {
     button.title = "Chef looks for updates every hour and tells you of new ones";
     return button;
   };
+  const quitItem = item("Quit", quit);
+  quitItem.title = "Ctrl+Q";
   const box = h(
     "div",
     { class: "menu", role: "menu" },
@@ -1214,7 +1229,7 @@ async function menu(): Promise<void> {
     item("Other package managers…", providersDialog),
     check("Keep running when closed", state.background, () => api("background", { on: !state.background })),
     item("Report a problem", () => api("link", { url: "https://github.com/sigmaSd/Chef/issues" })),
-    item("Quit", () => api("quit")),
+    quitItem,
   );
   document.body.append(box);
   box.querySelector("button")!.focus();
@@ -1239,7 +1254,7 @@ async function importPrograms(): Promise<void> {
         h(
           "p",
           { class: "warn-text" },
-          `The file brings recipes of its own, which run with all your rights: ${picked.own!.join(", ")}. Go on only if it's yours.`,
+          `The file brings recipes of its own: ${picked.own!.join(", ")}. They build in the sandbox, but the programs they install run with all your rights. Go on only if it's yours.`,
         ),
     ],
     [
@@ -1267,6 +1282,20 @@ document.addEventListener("keydown", (event) => {
     search.select();
   }
 });
+
+// before anything else on the page, the recipe editor included
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (!event.ctrlKey || event.shiftKey || event.altKey) return;
+    // by its place on the keyboards without Latin letters
+    if (event.key.toLowerCase() !== "q" && !(event.code === "KeyQ" && event.key > "\x7f")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    quit().catch((error: Error) => toast(error.message, "bad"));
+  },
+  true,
+);
 
 // a notification was clicked (shell/electron/main.ts)
 const fromAddress = () => {

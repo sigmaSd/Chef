@@ -159,6 +159,7 @@ async function main(): Promise<void> {
   };
   app.on("before-quit", (event) => {
     quitting = true;
+    window?.hide(); // gone at once: what follows can take a moment
     if (stopped) return;
     event.preventDefault();
     void stop().then(() => app.quit());
