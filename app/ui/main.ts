@@ -500,7 +500,6 @@ function appView(name: string): View {
 
   function drawHead(item: AppItem): void {
     const facts: (Node | string)[] = [];
-    if (item.author) facts.push(`By ${item.author}`);
     if (item.homepage)
       facts.push(
         h(
@@ -775,6 +774,8 @@ function appView(name: string): View {
           own ? "Edit" : "Edit a copy",
         ),
       ),
+      // here and not under the program's name: they wrote the recipe, not the program
+      item.author ? h("p", { class: "muted" }, `Recipe by ${item.author}`) : "",
       page.path ? h("p", { class: "muted" }, page.path) : "",
       h("pre", { class: "code", tabIndex: 0 }, ...highlight(page.text)),
     );
@@ -798,7 +799,14 @@ function appView(name: string): View {
         jobKey = nextJob;
         jobs.replaceChildren(...(job ? [jobBox(job)] : []));
       }
-      const nextRecipe = JSON.stringify([item.origin, item.recipeChanged, item.siteMoved, item.installed, item.onSite]);
+      const nextRecipe = JSON.stringify([
+        item.origin,
+        item.recipeChanged,
+        item.siteMoved,
+        item.installed,
+        item.onSite,
+        item.author,
+      ]);
       if (nextRecipe !== recipeKey) {
         recipeKey = nextRecipe;
         drawRecipe(item).catch((error: Error) =>

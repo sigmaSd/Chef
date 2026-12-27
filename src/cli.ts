@@ -242,7 +242,7 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
         ["latest", item.latest],
         ["verified by the site", [...new Set(locks.map((l) => l.version))].join(", ") || undefined],
         ["homepage", published?.homepage],
-        ["author", item.origin === "own" ? "you" : published?.author],
+        ["recipe by", item.origin === "own" ? "you" : published?.author],
         ["recipe", recipe?.path],
       ];
       say(table(rows.filter(([, v]) => v).map(([k, v]) => [`  ${k}`, v!])));
@@ -258,7 +258,8 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
           await chef.site.refresh(stop.signal);
           const published = chef.site.find(name);
           if (!published) throw new Error(`There is no recipe "${name}". Try: chef search`);
-          say(`${paint("bold", name)} by ${published.author || "unknown"}: ${published.description}`);
+          say(`${paint("bold", name)}: ${published.description}`);
+          say(`  Recipe by ${published.author || "unknown"}`);
           const verified = published.locks.some(
             (l) => l.platform === currentPlatform() && (!version || l.version === version),
           );

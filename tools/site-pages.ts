@@ -88,7 +88,7 @@ export function recipePage(recipe: Published, text: string): string {
     .map((p) => (p.class ? `<span class="${p.class}">${esc(p.text)}</span>` : esc(p.text)))
     .join("");
   const about = [
-    recipe.author && `By ${esc(recipe.author)}`,
+    recipe.author && `Recipe by ${esc(recipe.author)}`,
     recipe.updatedAt && `Changed ${new Date(recipe.updatedAt).toISOString().slice(0, 10)}`,
   ].filter(Boolean);
   const homepage = recipe.homepage
