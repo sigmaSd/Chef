@@ -205,9 +205,17 @@ export class Sandbox {
     // Linux: the way to srt's proxy, two sockets in /tmp, hidden with the rest of it otherwise
     for (const socket of [SandboxManager.getLinuxHttpSocketPath(), SandboxManager.getLinuxSocksSocketPath()])
       if (socket) own?.filesystem.allowRead?.push(socket);
-    const { argv, env } = await SandboxManager.wrapWithSandboxArgv(command, undefined, own, signal, work, {
-      commandId: randomUUID(), // the command itself otherwise, shown to the recipe in its proxy's address
-    });
+    // the system's shell: the first one of the PATH may be in the home folder, which is hidden
+    const { argv, env } = await SandboxManager.wrapWithSandboxArgv(
+      command,
+      windows ? undefined : "/bin/sh",
+      own,
+      signal,
+      work,
+      {
+        commandId: randomUUID(), // the command itself otherwise, shown to the recipe in its proxy's address
+      },
+    );
     // nothing of the user's environment (keys, tokens): Windows gives the sandbox's account its own already
     const clean = windows ? env : { ...vars, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: work, LANG: "C.UTF-8" };
     return { argv, env: clean };

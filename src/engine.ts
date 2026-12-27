@@ -215,9 +215,10 @@ export class Chef {
     };
   }
 
-  /** Every program installed or with a recipe here. */
+  /** Every program installed, or with a recipe of the user's. */
   items(): Item[] {
-    const names = new Set([...this.store.installed().map((b) => b.app), ...this.library.list().map((r) => r.name)]);
+    const own = this.library.list().filter((r) => r.origin === "own");
+    const names = new Set([...this.store.installed().map((b) => b.app), ...own.map((r) => r.name)]);
     return [...names].sort().map((name) => this.item(name));
   }
 
@@ -241,27 +242,37 @@ export class Chef {
   /** Installs a program, or updates it: its latest version unless told, or the one it is pinned to. */
   async install(name: string, { version, watch = {} }: { version?: string; watch?: Watch } = {}): Promise<Installed> {
     return await this.#alone(name, async () => {
-      const recipe = this.library.find(name) ?? (await this.takeFromSite(name));
-      const wanted = version ?? this.store.choices(name).pinned ?? (await this.latest(name, watch));
-      if (!isVersion(wanted)) throw new Error(`"${wanted}" can't be a version`);
-      const description = await this.describe(recipe, watch);
-      if (!supports(description)) throw new Error(`${name} has no version for this computer (${currentPlatform()})`);
-      const { build, isNew } = await this.#build(recipe, description, wanted, watch, async (out, made) => {
-        const folder = join(this.paths.apps, name, made.folder);
-        if (existsSync(folder)) return false;
-        mkdirSync(join(this.paths.apps, name), { recursive: true });
-        const beside = `${folder}.new`;
-        rmSync(beside, { recursive: true, force: true });
-        move(out, beside);
-        renameSync(beside, folder);
-        return true;
-      });
-      const before = this.store.current(name);
-      this.store.use(build);
-      const notes = this.#place(build, before);
-      if (isNew) this.#clean(name);
-      return { build, notes };
+      try {
+        return await this.#install(name, version, watch);
+      } catch (error) {
+        // a first install that fails leaves nothing: not the site's recipe either, which may be another one next time
+        if (!this.store.current(name)) this.library.remove(name, "site");
+        throw error;
+      }
     });
+  }
+
+  async #install(name: string, version: string | undefined, watch: Watch): Promise<Installed> {
+    const recipe = this.library.find(name) ?? (await this.takeFromSite(name));
+    const wanted = version ?? this.store.choices(name).pinned ?? (await this.latest(name, watch));
+    if (!isVersion(wanted)) throw new Error(`"${wanted}" can't be a version`);
+    const description = await this.describe(recipe, watch);
+    if (!supports(description)) throw new Error(`${name} has no version for this computer (${currentPlatform()})`);
+    const { build, isNew } = await this.#build(recipe, description, wanted, watch, async (out, made) => {
+      const folder = join(this.paths.apps, name, made.folder);
+      if (existsSync(folder)) return false;
+      mkdirSync(join(this.paths.apps, name), { recursive: true });
+      const beside = `${folder}.new`;
+      rmSync(beside, { recursive: true, force: true });
+      move(out, beside);
+      renameSync(beside, folder);
+      return true;
+    });
+    const before = this.store.current(name);
+    this.store.use(build);
+    const notes = this.#place(build, before);
+    if (isNew) this.#clean(name);
+    return { build, notes };
   }
 
   /** Builds a recipe and shows what it makes, without installing it. */

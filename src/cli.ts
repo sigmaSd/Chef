@@ -145,7 +145,7 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
   });
   const { yes, verbose } = values;
   const stop = new AbortController();
-  process.once("SIGINT", () => stop.abort(new Error("Stopped")));
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => stop.abort(new Error("Stopped")));
   const one = () => {
     if (positionals.length !== 1) throw new UsageError(`chef ${command} takes one name`);
     return positionals[0]!;
@@ -490,7 +490,13 @@ async function run(chef: Chef, [name, ...args]: string[]): Promise<number> {
   const program = join(chef.paths.apps, name, build.folder, Object.values(build.description.bin)[0]!);
   const child = spawn(program, [...build.description.args, ...(choices.args ?? []), ...args], {
     stdio: "inherit",
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, ...build.description.env, ...choices.env },
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: undefined,
+      APPIMAGE: undefined,
+      ...build.description.env,
+      ...choices.env,
+    },
   });
   // Ctrl+C reaches the program by itself, and it decides
   for (const signal of ["SIGINT", "SIGTERM"] as const)

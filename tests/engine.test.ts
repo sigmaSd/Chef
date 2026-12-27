@@ -100,6 +100,12 @@ test("engine: a recipe that isn't the one announced is refused", async () => {
   fake.tamper("swapped", hash, recipe("swapped", "6.6.6"));
   await chef.site.refresh();
   await expect(chef.install("swapped")).rejects.toThrow("isn't the one the site announced");
+  // nor does a first install that fails leave its recipe behind
+  fake.publish("broken", recipe("broken", "1.0").replace("chmodSync(file, 0o755);", 'throw new Error("no");'));
+  await chef.site.refresh();
+  await expect(chef.install("broken")).rejects.toThrow("no");
+  expect(chef.library.find("broken")).toBeUndefined();
+  expect(chef.items().map((i) => i.name)).not.toContain("broken");
 });
 
 test("engine: a recipe the site changed waits for a yes", async () => {

@@ -71,11 +71,42 @@ export function copyPrograms(paths: Paths, version: string, from: string = here)
   return packed(to);
 }
 
+/**
+ * Takes out of an environment what the AppImage's start script put in it (its own libraries, first in the PATH), which
+ * the programs Chef starts would get too. APPIMAGE stays: updates need it.
+ */
+export function cleanEnv(env: NodeJS.ProcessEnv): void {
+  const dir = env.APPDIR;
+  if (!dir || !env.APPIMAGE) return;
+  for (const name of ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "GSETTINGS_SCHEMA_DIR"]) {
+    if (env[name] === undefined) continue;
+    const kept = env[name].split(":").filter((part) => part && part !== dir && !part.startsWith(`${dir}/`));
+    if (kept.length > 0) env[name] = kept.join(":");
+    else delete env[name];
+  }
+  for (const name of ["APPDIR", "ARGV0", "OWD"]) delete env[name];
+}
+
+/** Ends the arguments when `chef` runs on the AppImage: see installCommand. */
+const LAST = "--no-sandbox";
+
+/** The command's arguments, without the one its launcher adds for the AppImage. */
+export function commandArgs(argv: string[], env: NodeJS.ProcessEnv): string[] {
+  const args = argv.slice(2);
+  if (env.CHEF_ON_APPIMAGE && args.at(-1) === LAST) args.pop();
+  delete env.CHEF_ON_APPIMAGE;
+  return args;
+}
+
 const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Puts the `chef` command in place: the copied cli.mjs on the user's Node when it is recent enough, else on Electron's own
  * (`electron`: the app's program). It never opens a window. False when another `chef` is there.
+ *
+ * Where user namespaces are off (Ubuntu's default), the AppImage's start script puts --no-sandbox, an option of Chromium,
+ * before the arguments, unless it is among them; as Node, Electron refuses it. So the launcher gives it last, where it is
+ * only an argument, and commandArgs takes it off. It has nothing to do with the recipes' sandbox.
  */
 export function installCommand(paths: Paths, electron: string): boolean {
   const cli = join(paths.data, "command", "cli.mjs");
@@ -98,7 +129,9 @@ export function installCommand(paths: Paths, electron: string): boolean {
           'case "$(node --version 2>/dev/null)" in',
           `  v2[4-9].* | v[3-9][0-9].*) exec node ${quoted(cli)} "$@" ;;`,
           "esac",
-          `ELECTRON_RUN_AS_NODE=1 exec ${quoted(electron)} ${quoted(cli)} "$@"`,
+          electron.endsWith(".AppImage")
+            ? `CHEF_ON_APPIMAGE=1 ELECTRON_RUN_AS_NODE=1 exec ${quoted(electron)} ${quoted(cli)} "$@" ${LAST}`
+            : `ELECTRON_RUN_AS_NODE=1 exec ${quoted(electron)} ${quoted(cli)} "$@"`,
           "",
         ].join("\n");
   if (existsSync(path) && readFileSync(path, "utf8") === text) return true;
