@@ -1,0 +1,1063 @@
+// The window: what is installed, what has updates, what the site offers; a page per program, and the recipe editor.
+// The state comes whole from the server each time something changes (src/server.ts); a view redraws what depends on it and
+// leaves alone what the user is typing in.
+
+import "./desktop.ts";
+import type { AppItem, Job, RecipePage, State } from "../../src/server.ts";
+import type { Choices } from "../../src/store.ts";
+import { dialog, h, icon } from "./dom.ts";
+import { codeEditor } from "./editor.ts";
+import { highlight } from "./highlight.ts";
+
+type View = { el: HTMLElement; update: () => void; leave?: () => Promise<boolean> };
+type Tab = "installed" | "updates" | "discover";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const content = $("content");
+const search = $<HTMLInputElement>("search");
+let state: State;
+let tab: Tab = "installed";
+let view: View;
+/** The page over the list, if one is open: a program's name. */
+let opened: string | undefined;
+
+async function api<T = Record<string, never>>(action: string, body: Record<string, unknown> = {}): Promise<T> {
+  const response = await fetch(`/api/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const answer = (await response.json()) as T & { error?: string };
+  if (!response.ok) throw new Error(answer.error ?? `The server answered ${response.status}`);
+  return answer;
+}
+
+function toast(text: string, kind: "ok" | "bad" = "ok"): void {
+  const note = h("div", { class: `toast ${kind}` }, text);
+  $("toasts").append(note);
+  setTimeout(() => note.remove(), kind === "bad" ? 9000 : 4000);
+}
+
+/** For a button: does it, with the button off meanwhile, and says what went wrong. */
+const act = (work: () => Promise<unknown>) => async (event: Event) => {
+  const button = event.currentTarget as HTMLButtonElement;
+  button.disabled = true;
+  try {
+    await work();
+  } catch (error) {
+    toast((error as Error).message, "bad");
+  } finally {
+    button.disabled = false;
+  }
+};
+
+const find = (name: string) => state.items.find((i) => i.name === name) ?? state.site.find((i) => i.name === name);
+const jobOf = (name: string): Job | undefined => state.jobs.findLast((j) => j.name === name && j.kind !== "check");
+const recipeWaits = (i: AppItem) => i.siteMoved || (i.origin === "site" && i.recipeChanged);
+const outdated = () => state.items.filter((i) => i.installed !== undefined && (i.hasUpdate || recipeWaits(i)));
+
+// ---- parts
+
+function picture(item: AppItem): HTMLElement {
+  if (item.hasIcon)
+    return h("img", {
+      class: "tile",
+      src: `/api/icon/${encodeURIComponent(item.name)}?v=${encodeURIComponent(item.installed ?? "")}`,
+      alt: "",
+    });
+  let hue = 0;
+  for (const c of item.name) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+  return h("div", { class: "tile letter", style: `--hue: ${hue}`, "aria-hidden": "true" }, item.name[0]!.toUpperCase());
+}
+
+function badges(item: AppItem): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  const add = (text: string, kind = "", title = "") => found.push(h("span", { class: `badge ${kind}`, title }, text));
+  if (item.verified || (item.installed === undefined && item.siteVerified)) {
+    const badge = h(
+      "span",
+      { class: "badge ok", title: "The site's checks built it twice and got the same files" },
+      icon("shield"),
+      "Verified",
+    );
+    found.push(badge);
+  }
+  if (item.origin === "own") add("Your recipe");
+  if (item.pinned !== undefined) add(`Stays at ${item.pinned}`);
+  if (recipeWaits(item))
+    add("Recipe changed", "warn", "The site has a new version of its recipe: look at it before taking it");
+  if (item.origin === "own" && item.recipeChanged) add("Edited since installed", "warn");
+  if (!item.supported) add("Not for this system");
+  return found;
+}
+
+function progress(job: Job): HTMLElement {
+  const p = job.progress;
+  const mb = (n: number) => (n / 1e6).toFixed(1);
+  const bar = h("progress", { max: 1, "aria-label": `Progress of ${job.name}` });
+  if (p && p.total > 0) bar.value = p.done / p.total;
+  return h(
+    "div",
+    { class: "progress" },
+    bar,
+    h("span", {}, p ? (p.total > 0 ? `${mb(p.done)} of ${mb(p.total)} MB` : `${mb(p.done)} MB`) : "Working"),
+    h("button", { class: "plain", onclick: act(() => api("stop", { job: job.id })) }, "Stop"),
+  );
+}
+
+/** Installs, after saying what isn't known of a stranger's program. */
+async function install(item: AppItem, version?: string): Promise<void> {
+  if (item.installed === undefined && item.origin === "site") {
+    const answer = await dialog(
+      `Install ${item.name}?`,
+      [
+        item.siteVerified
+          ? h("p", {}, "Verified: the site's checks built it twice for your system and got the same files.")
+          : h(
+              "p",
+              { class: "warn-text" },
+              "Not verified: the site's checks haven't confirmed what its recipe makes for your system.",
+            ),
+        h(
+          "p",
+          {},
+          "The recipe runs in a sandbox. Once installed, the program itself runs with all your rights, as any other.",
+        ),
+      ],
+      [
+        { label: "Cancel", value: "" },
+        { label: "Install", value: "yes", class: "primary" },
+      ],
+    );
+    if (!answer) return;
+  }
+  await api("install", { name: item.name, version });
+}
+
+function mainButton(item: AppItem): HTMLElement | undefined {
+  const button = (label: string, work: () => Promise<unknown>, primary = false) =>
+    h("button", { class: primary ? "primary" : "", onclick: act(work) }, label);
+  if (item.installed === undefined) return item.supported ? button("Install", () => install(item), true) : undefined;
+  if (recipeWaits(item)) return button("Review", () => Promise.resolve(open(item.name)));
+  if (item.hasUpdate) return button("Update", () => install(item), true);
+  if (item.origin === "own" && item.recipeChanged) return button("Rebuild", () => install(item));
+  return item.opens ? button("Open", () => api("open", { name: item.name })) : undefined;
+}
+
+function row(item: AppItem): HTMLElement {
+  const job = jobOf(item.name);
+  const versions =
+    item.installed === undefined ? "" : item.hasUpdate ? `${item.installed} → ${item.latest}` : item.installed;
+  return h(
+    "li",
+    { class: "row" },
+    picture(item),
+    h(
+      "button",
+      { class: "row-text", onclick: () => open(item.name) },
+      h(
+        "span",
+        { class: "row-title" },
+        h("strong", {}, item.name),
+        h("span", { class: "version" }, versions),
+        ...badges(item),
+      ),
+      h("span", { class: "row-about" }, item.description || item.commands.join(", ")),
+    ),
+    job?.status === "running"
+      ? progress(job)
+      : h(
+          "div",
+          { class: "row-actions" },
+          job?.status === "failed" && h("button", { class: "plain bad", onclick: () => open(item.name) }, "Failed"),
+          mainButton(item),
+        ),
+  );
+}
+
+function list(items: AppItem[]): HTMLElement {
+  return h("ul", { class: "list" }, ...items.map(row));
+}
+
+const empty = (title: string, text: string, ...more: HTMLElement[]) =>
+  h("div", { class: "empty" }, h("h2", {}, title), h("p", {}, text), ...more);
+
+function matching(items: AppItem[]): AppItem[] {
+  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((i) => {
+    const text = `${i.name} ${i.description} ${i.commands.join(" ")} ${i.group ?? ""}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+// ---- the lists
+
+function listView(): View {
+  const el = h("div", { class: "page" });
+  let shown = "";
+  return {
+    el,
+    update() {
+      // redrawn only when it would differ: a click must not lose its button to a log line
+      const jobs = state.jobs.map((j) => [j.id, j.status, j.progress]);
+      const key = JSON.stringify([
+        tab,
+        search.value,
+        state.items,
+        tab === "discover" && state.site,
+        jobs,
+        state.checkedAt,
+      ]);
+      if (key === shown) return;
+      shown = key;
+      const focused = el.contains(document.activeElement)
+        ? [...el.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement)
+        : -1;
+      el.replaceChildren(...LISTS[tab]());
+      if (focused >= 0) el.querySelectorAll("button")[focused]?.focus();
+    },
+  };
+}
+
+const LISTS: Record<Tab, () => HTMLElement[]> = {
+  installed() {
+    const items = matching(state.items);
+    if (state.items.length === 0)
+      return [
+        empty(
+          "Nothing installed yet",
+          "Find programs others made recipes for, or write one from a GitHub link.",
+          h(
+            "div",
+            { class: "buttons" },
+            h("button", { class: "primary", onclick: () => go("discover") }, "Discover"),
+            h("button", { onclick: newRecipe }, "New recipe"),
+          ),
+        ),
+      ];
+    if (items.length === 0) return [empty("Nothing found", `No installed program matches "${search.value}".`)];
+    const installed = items.filter((i) => i.installed !== undefined);
+    const groups = [...new Set(installed.map((i) => i.group ?? ""))].sort();
+    const parts = groups.flatMap((group) => [
+      ...(groups.length > 1 ? [h("h2", { class: "section" }, group || "Others")] : []),
+      list(installed.filter((i) => (i.group ?? "") === group)),
+    ]);
+    const others = items.filter((i) => i.installed === undefined);
+    if (others.length > 0) parts.push(h("h2", { class: "section" }, "Your recipes, not installed"), list(others));
+    return parts;
+  },
+  updates() {
+    const items = matching(outdated());
+    const checking = state.jobs.find((j) => j.kind === "check");
+    const running = checking?.status === "running";
+    const ready = items.filter((i) => i.hasUpdate);
+    const when = state.checkedAt
+      ? `Checked at ${new Date(state.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+      : "";
+    const problems = checking?.result?.notes ?? [];
+    return [
+      h(
+        "div",
+        { class: "bar" },
+        h("span", { class: "muted" }, running ? "Looking for updates…" : when),
+        h("button", { onclick: act(() => api("check")), disabled: running }, "Check now"),
+        ready.length > 1 &&
+          h("button", { class: "primary", onclick: act(() => api("update-all")) }, `Update all ${ready.length}`),
+      ),
+      items.length > 0 ? list(items) : empty(running ? "Looking…" : "Everything is up to date", ""),
+      ...(problems.length > 0
+        ? [
+            h(
+              "details",
+              { class: "problems" },
+              h("summary", {}, `${problems.length} couldn't be checked`),
+              h("pre", {}, problems.join("\n")),
+            ),
+          ]
+        : []),
+    ];
+  },
+  discover() {
+    const items = matching(state.site);
+    if (state.site.length === 0)
+      return [
+        empty(
+          "The recipes' site can't be read",
+          "Chef will try again at the next check.",
+          h("div", { class: "buttons" }, h("button", { onclick: act(() => api("check")) }, "Try now")),
+        ),
+      ];
+    if (items.length === 0)
+      return [
+        empty(
+          "Nothing found",
+          "You can write a recipe for any project with releases on GitHub.",
+          h("div", { class: "buttons" }, h("button", { onclick: newRecipe }, "New recipe")),
+        ),
+      ];
+    // what this computer can use first
+    return [list([...items.filter((i) => i.supported), ...items.filter((i) => !i.supported)])];
+  },
+};
+
+// ---- a program's page
+
+function code(text: string): HTMLElement {
+  return h("pre", { class: "code", tabIndex: 0 }, text);
+}
+
+function jobBox(job: Job): HTMLElement {
+  const r = job.result;
+  const doing = {
+    install: "Installing",
+    test: "Testing",
+    draft: "Reading",
+    check: "Checking",
+    publish: "Testing before publishing",
+  }[job.kind];
+  const box = h("section", { class: `job ${job.status}` });
+  if (job.status === "running") box.append(h("strong", {}, `${doing} ${job.name}`), progress(job));
+  else {
+    const done = {
+      install: `Installed ${r?.version ?? ""}`,
+      test: `The recipe works: ${r?.version ?? ""}`,
+      draft: "Read",
+      check: "Checked",
+      publish: "Ready to publish",
+    }[job.kind];
+    box.append(
+      h(
+        "div",
+        { class: "job-title" },
+        h("strong", {}, job.status === "failed" ? "It failed" : done),
+        h("button", { class: "plain", onclick: act(() => api("dismiss", { job: job.id })) }, "Hide"),
+      ),
+    );
+    if (job.error) box.append(h("p", { class: "error" }, job.error));
+    for (const note of r?.notes ?? []) box.append(h("p", { class: "warn-text" }, note));
+    if (r?.commands && job.kind === "test") box.append(h("p", {}, `Commands: ${r.commands.join(", ")}`));
+    if (r?.files) box.append(h("details", {}, h("summary", {}, `${r.files.length} files`), code(r.files.join("\n"))));
+    if (r?.url)
+      box.append(
+        h(
+          "p",
+          {},
+          r.paste
+            ? "Its text is copied: paste it over the recipe on GitHub, then propose the change."
+            : "GitHub opens with the recipe filled in: propose it there.",
+        ),
+        h(
+          "button",
+          {
+            class: "primary",
+            onclick: act(async () => {
+              if (r.paste)
+                await navigator.clipboard.writeText((await api<RecipePage>("recipe", { name: job.name })).text);
+              await api("link", { url: r.url });
+            }),
+          },
+          "Open GitHub",
+        ),
+      );
+  }
+  if (job.log.length > 0) {
+    const log = code(job.log.join("\n"));
+    box.append(h("details", { open: job.status === "failed" }, h("summary", {}, "Log"), log));
+    requestAnimationFrame(() => (log.scrollTop = log.scrollHeight));
+  }
+  return box;
+}
+
+function appView(name: string): View {
+  const head = h("section", { class: "app-head" });
+  const jobs = h("div");
+  const change = h("div");
+  const settings = h("div");
+  const recipe = h("section", {}, h("h2", { class: "section" }, "Recipe"), h("p", { class: "muted" }, "Loading…"));
+  const el = h("div", { class: "page" }, head, jobs, change, settings, recipe);
+  let headKey = "";
+  let jobKey = "";
+  let recipeKey = "";
+
+  function drawHead(item: AppItem): void {
+    const facts: (Node | string)[] = [];
+    if (item.author) facts.push(`By ${item.author}`);
+    if (item.homepage)
+      facts.push(
+        h(
+          "button",
+          { class: "link", onclick: act(() => api("link", { url: item.homepage.replace(/^http:/, "https:") })) },
+          item.homepage.replace(/^https?:\/\//, ""),
+          icon("link"),
+        ),
+      );
+    head.replaceChildren(
+      picture(item),
+      h(
+        "div",
+        { class: "app-about" },
+        h("h1", {}, item.name, " ", h("span", { class: "version" }, item.installed ?? "")),
+        h("p", {}, item.description),
+        h("p", { class: "muted facts" }, ...facts),
+        h("p", { class: "badges" }, ...badges(item)),
+        h("p", { class: "commands" }, ...item.commands.slice(0, 12).map((c) => h("code", {}, c))),
+      ),
+      h(
+        "div",
+        { class: "app-actions" },
+        jobOf(name)?.status !== "running" && !(recipeWaits(item) && item.installed) && mainButton(item),
+        item.opens &&
+          (item.hasUpdate || recipeWaits(item)) &&
+          h("button", { onclick: act(() => api("open", { name })) }, "Open"),
+        item.previous !== undefined &&
+          h(
+            "button",
+            {
+              title: `Back to ${item.previous}, and stay there`,
+              onclick: act(async () => {
+                await api("rollback", { name });
+                toast(`${name} is back at ${item.previous}`);
+              }),
+            },
+            `Go back to ${item.previous}`,
+          ),
+        item.installed !== undefined &&
+          h(
+            "button",
+            {
+              class: "danger",
+              onclick: act(async () => {
+                const answer = await dialog(
+                  `Remove ${name}?`,
+                  [h("p", {}, "Its settings, and your recipe if you have one, are kept.")],
+                  [
+                    { label: "Cancel", value: "" },
+                    { label: "Remove", value: "yes", class: "danger" },
+                  ],
+                );
+                if (!answer) return;
+                await api("uninstall", { name });
+                if (!find(name)) back();
+              }),
+            },
+            "Remove",
+          ),
+      ),
+    );
+  }
+
+  function drawChange(item: AppItem, page: RecipePage): void {
+    change.replaceChildren();
+    if (!page.change || !recipeWaits(item)) return;
+    const own = item.origin === "own";
+    change.append(
+      h(
+        "section",
+        { class: "change" },
+        h("h2", {}, own ? "The site's recipe changed since you made your copy" : "This recipe changed"),
+        h(
+          "p",
+          {},
+          own
+            ? "This is what changed on the site. Yours is still in use."
+            : `Look at what changed before taking it. ${name} stays as it is until you do.`,
+        ),
+        h(
+          "pre",
+          { class: "code diff", tabIndex: 0 },
+          ...page.change.map((l) =>
+            l
+              ? h(
+                  "span",
+                  { class: l.kind },
+                  { same: "  ", added: "+ ", removed: "- " }[l.kind],
+                  ...highlight(l.text),
+                  "\n",
+                )
+              : h("span", { class: "gap" }, "⋯\n"),
+          ),
+        ),
+        h(
+          "div",
+          { class: "buttons" },
+          own && h("button", { onclick: act(() => api("keep", { name })) }, "Keep mine"),
+          h(
+            "button",
+            {
+              class: "primary",
+              onclick: act(async () => {
+                await api("accept", { name });
+                if (item.installed !== undefined) await api("install", { name });
+              }),
+            },
+            own ? "Use the site's instead" : "Accept and update",
+          ),
+        ),
+      ),
+    );
+  }
+
+  function drawSettings(item: AppItem): void {
+    // drawn once per version: typing isn't lost to a redraw
+    const c: Choices = item.choices;
+    const version = h(
+      "select",
+      { id: "f-version" },
+      h("option", { value: "" }, `Always the latest${item.latest ? ` (${item.latest})` : ""}`),
+    );
+    const known = [...new Set([c.pinned, item.installed, item.previous].filter((v) => v !== undefined))];
+    version.append(...known.map((v) => h("option", { value: v }, v)));
+    version.value = c.pinned ?? "";
+    const all = h(
+      "button",
+      {
+        type: "button",
+        class: "plain",
+        onclick: act(async () => {
+          const { versions } = await api<{ versions: string[] }>("versions", { name });
+          if (versions.length === 0) return toast("This recipe doesn't list its versions");
+          const now = version.value;
+          version.replaceChildren(
+            version.options[0]!,
+            ...[...new Set([...known, ...versions])].map((v) => h("option", { value: v }, v)),
+          );
+          version.value = now;
+        }),
+      },
+      "More versions",
+    );
+    const args = h(
+      "textarea",
+      { id: "f-args", rows: 2, spellcheck: false, placeholder: "One per line" },
+      (c.args ?? []).join("\n"),
+    );
+    const env = h(
+      "textarea",
+      { id: "f-env", rows: 2, spellcheck: false, placeholder: "NAME=value, one per line" },
+      Object.entries(c.env ?? {})
+        .map(([k, v]) => `${k}=${v}`)
+        .join("\n"),
+    );
+    const menuName = h("input", { id: "f-menu", value: c.menuName ?? "", placeholder: name });
+    const group = h("input", { id: "f-group", value: c.group ?? "", placeholder: "None" });
+    const field = (label: string, input: HTMLElement, more?: HTMLElement) =>
+      h("div", { class: "field" }, h("label", { htmlFor: input.id }, label), input, more);
+    const rows = (box: HTMLTextAreaElement) =>
+      box.value
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean);
+    settings.replaceChildren(
+      h(
+        "details",
+        { class: "settings", open: (settings.querySelector("details") as HTMLDetailsElement | null)?.open ?? false },
+        h("summary", {}, "Settings"),
+        field("Version", version, all),
+        field("Arguments always passed", args),
+        field("Environment variables", env),
+        item.opens && field("Name in the menu", menuName),
+        field("Group", group),
+        h(
+          "div",
+          { class: "buttons" },
+          h(
+            "button",
+            {
+              onclick: act(async () => {
+                const pairs = rows(env).map((line) => {
+                  const at = line.indexOf("=");
+                  if (at < 1) throw new Error(`"${line}" should be NAME=value`);
+                  return [line.slice(0, at), line.slice(at + 1)];
+                });
+                const { notes } = await api<{ notes: string[] }>("choose", {
+                  name,
+                  change: {
+                    pinned: version.value || null,
+                    args: rows(args),
+                    env: Object.fromEntries(pairs),
+                    group: group.value,
+                    ...(item.opens && { menuName: menuName.value }),
+                  },
+                });
+                for (const note of notes) toast(note, "bad");
+                if (version.value && version.value !== find(name)?.installed) await api("install", { name });
+                else toast("Saved");
+              }),
+            },
+            "Save",
+          ),
+        ),
+      ),
+    );
+  }
+
+  async function drawRecipe(item: AppItem): Promise<void> {
+    const page = await api<RecipePage>("recipe", { name });
+    drawChange(item, page);
+    const own = page.origin === "own";
+    recipe.replaceChildren(
+      h(
+        "div",
+        { class: "bar" },
+        h("h2", { class: "section" }, own ? "Your recipe" : "Recipe"),
+        own &&
+          item.onSite &&
+          h(
+            "button",
+            {
+              class: "plain",
+              onclick: act(async () => {
+                const answer = await dialog(
+                  "Go back to the site's recipe?",
+                  [h("p", {}, "Your changes to it are lost.")],
+                  [
+                    { label: "Cancel", value: "" },
+                    { label: "Drop mine", value: "yes", class: "danger" },
+                  ],
+                );
+                if (answer) await api("discard", { name });
+              }),
+            },
+            "Use the site's",
+          ),
+        own &&
+          !item.onSite &&
+          item.installed === undefined &&
+          h(
+            "button",
+            {
+              class: "plain bad",
+              onclick: act(async () => {
+                const answer = await dialog(
+                  `Delete the recipe "${name}"?`,
+                  [h("p", {}, "It is only on this computer.")],
+                  [
+                    { label: "Cancel", value: "" },
+                    { label: "Delete", value: "yes", class: "danger" },
+                  ],
+                );
+                if (!answer) return;
+                await api("discard", { name });
+                back();
+              }),
+            },
+            "Delete",
+          ),
+        own && h("button", { onclick: act(() => api("publish", { name })) }, "Publish"),
+        h(
+          "button",
+          {
+            onclick: act(async () => {
+              if (!own) await api("edit", { name });
+              const { text } = own ? page : await api<RecipePage>("recipe", { name });
+              await show(editorView(name, text));
+            }),
+          },
+          own ? "Edit" : "Edit a copy",
+        ),
+      ),
+      page.path ? h("p", { class: "muted" }, page.path) : "",
+      h("pre", { class: "code", tabIndex: 0 }, ...highlight(page.text)),
+    );
+  }
+
+  return {
+    el,
+    update() {
+      const item = find(name);
+      if (!item) return;
+      const job = jobOf(name);
+      const nextHead = JSON.stringify([item, job?.status]);
+      if (nextHead !== headKey) {
+        headKey = nextHead;
+        drawHead(item);
+        if (item.installed !== undefined && !settings.contains(document.activeElement)) drawSettings(item);
+        else if (item.installed === undefined) settings.replaceChildren();
+      }
+      const nextJob = JSON.stringify(job);
+      if (nextJob !== jobKey) {
+        jobKey = nextJob;
+        jobs.replaceChildren(...(job ? [jobBox(job)] : []));
+      }
+      const nextRecipe = JSON.stringify([item.origin, item.recipeChanged, item.siteMoved, item.installed, item.onSite]);
+      if (nextRecipe !== recipeKey) {
+        recipeKey = nextRecipe;
+        drawRecipe(item).catch((error: Error) =>
+          recipe.replaceChildren(h("h2", { class: "section" }, "Recipe"), h("p", { class: "error" }, error.message)),
+        );
+      }
+    },
+  };
+}
+
+// ---- the recipe editor
+
+function editorView(name: string | undefined, text: string): View {
+  let saved = name === undefined ? "" : text;
+  const title = h("input", {
+    class: "recipe-name",
+    value: name ?? "my-app",
+    "aria-label": "Name",
+    readOnly: name !== undefined,
+    spellcheck: false,
+  });
+  const editor = codeEditor(
+    text,
+    () =>
+      void save().then(
+        () => toast("Saved"),
+        (error: Error) => toast(error.message, "bad"),
+      ),
+  );
+  const jobs = h("div");
+  let jobKey = "";
+
+  /** The name the recipe gives itself is the file's. */
+  async function save(): Promise<string> {
+    const own = /\bname:\s*["'`]([^"'`]+)["'`]/.exec(editor.text())?.[1] ?? title.value;
+    const target = name ?? own;
+    if (own !== target) throw new Error(`The recipe must keep its name, "${target}"`);
+    if (name === undefined && state.items.some((i) => i.name === target)) {
+      const answer = await dialog(
+        `You have "${target}" already`,
+        [h("p", {}, "Replace its recipe with this one?")],
+        [
+          { label: "Cancel", value: "" },
+          { label: "Replace", value: "yes", class: "primary" },
+        ],
+      );
+      if (!answer) throw new Error("Not saved");
+    }
+    await api("save", { name: target, text: editor.text() });
+    saved = editor.text();
+    name = title.value = target;
+    title.readOnly = true;
+    opened = target;
+    return target;
+  }
+
+  return {
+    el: h(
+      "div",
+      { class: "page editor-page" },
+      h(
+        "div",
+        { class: "bar" },
+        title,
+        h(
+          "button",
+          {
+            onclick: act(async () => {
+              await save();
+              toast("Saved");
+            }),
+          },
+          "Save",
+        ),
+        h(
+          "button",
+          {
+            title: "Builds it in the sandbox and shows what it makes; installs nothing",
+            onclick: act(async () => api("test", { name: await save() })),
+          },
+          "Test",
+        ),
+        h("button", { class: "primary", onclick: act(async () => api("install", { name: await save() })) }, "Install"),
+      ),
+      jobs,
+      h("div", { class: "code editor-box" }, editor.el),
+    ),
+    update() {
+      const job = name === undefined ? undefined : jobOf(name);
+      const next = JSON.stringify(job);
+      if (next === jobKey) return;
+      jobKey = next;
+      jobs.replaceChildren(...(job ? [jobBox(job)] : []));
+    },
+    async leave() {
+      if (editor.text() === saved) return true;
+      const answer = await dialog(
+        "Leave without saving?",
+        [h("p", {}, "Your changes to the recipe are lost.")],
+        [
+          { label: "Stay", value: "" },
+          { label: "Leave", value: "yes", class: "danger" },
+        ],
+      );
+      return answer !== undefined;
+    },
+  };
+}
+
+const EMPTY_RECIPE = `import { defineRecipe, fetchAndExtract, github } from "chef";
+
+const repo = "owner/name";
+
+export default defineRecipe({
+  name: "my-app",
+  description: "",
+  bin: ["my-app"],
+  version: () => github.latest(repo),
+  build: async ({ version, platform, out }) => {
+    // put anything in \`out\`: it becomes the installed program
+    await fetchAndExtract(github.asset(repo, version, "my-app.tar.gz"), out, { strip: 1 });
+  },
+});
+`;
+
+async function newRecipe(): Promise<void> {
+  const link = h("input", {
+    type: "text",
+    placeholder: "https://github.com/owner/name",
+    "aria-label": "GitHub link",
+    spellcheck: false,
+    autofocus: true,
+  });
+  const answer = await dialog(
+    "New recipe",
+    [h("p", {}, "Paste a GitHub project's link. Chef reads its last release and writes a first recipe."), link],
+    [
+      { label: "Start empty", value: "empty" },
+      { label: "Write it", value: "draft", class: "primary" },
+    ],
+  );
+  if (answer === "empty") {
+    await show(editorView(undefined, EMPTY_RECIPE));
+    return;
+  }
+  if (answer !== "draft" || !link.value.trim()) return;
+  try {
+    const { job } = await api<{ job: number }>("draft", { link: link.value.trim() });
+    await show(waitView(job));
+  } catch (error) {
+    toast((error as Error).message, "bad");
+  }
+}
+
+/** A draft being written: its progress, then the editor. */
+function waitView(id: number): View {
+  const el = h("div", { class: "page" });
+  let moved = false;
+  return {
+    el,
+    update() {
+      const job = state.jobs.find((j) => j.id === id);
+      if (!job || moved) return;
+      if (job.status === "done" && job.result?.text !== undefined) {
+        moved = true;
+        for (const note of job.result.notes ?? []) toast(note, "bad");
+        void show(editorView(undefined, job.result.text));
+      } else el.replaceChildren(jobBox(job));
+    },
+  };
+}
+
+// ---- around the pages
+
+/** Shows a page over the lists, unless the one there must be kept. */
+async function show(next: View, name?: string): Promise<boolean> {
+  if (view?.leave && !(await view.leave())) return false;
+  view = next;
+  opened = name;
+  content.replaceChildren(next.el);
+  content.scrollTop = 0;
+  draw();
+  return true;
+}
+
+function open(name: string): void {
+  void show(appView(name), name);
+}
+
+function back(): void {
+  // from the editor to its program's page, from there to the list
+  if (view.leave && opened !== undefined && find(opened)) open(opened);
+  else void show(listView());
+}
+
+async function go(to: Tab): Promise<void> {
+  if (!(await show(listView()))) return;
+  tab = to;
+  view.update();
+  drawTabs();
+}
+
+function drawTabs(): void {
+  const count = outdated().length;
+  const labels: [Tab, string][] = [
+    ["installed", "Installed"],
+    ["updates", "Updates"],
+    ["discover", "Discover"],
+  ];
+  $("tabs").replaceChildren(
+    ...labels.map(([id, label]) =>
+      h(
+        "button",
+        { role: "tab", "aria-selected": String(tab === id), onclick: () => void go(id) },
+        label,
+        id === "updates" && count > 0 && h("span", { class: "count" }, String(count)),
+      ),
+    ),
+  );
+}
+
+let bannerKey = "";
+function drawBanners(): void {
+  const hidden = localStorage.getItem("hidden-needs") ?? ""; // the PATH one can be waved away
+  const key = JSON.stringify([state.needs, state.update, hidden]);
+  if (key === bannerKey) return;
+  bannerKey = key;
+  const banners: HTMLElement[] = [];
+  if (state.update)
+    banners.push(
+      h(
+        "div",
+        { class: "banner" },
+        h("span", {}, `Chef ${state.update.version} is ${state.update.kind}`),
+        h(
+          "button",
+          {
+            onclick: act(() =>
+              state.update!.kind === "ready"
+                ? api("install-update")
+                : api("link", { url: "https://github.com/sigmaSd/Chef/releases/latest" }),
+            ),
+          },
+          state.update.kind === "ready" ? "Restart" : "Download",
+        ),
+      ),
+    );
+  for (const need of state.needs.filter((n) => n.id !== hidden))
+    banners.push(
+      h(
+        "div",
+        { class: "banner warn" },
+        h("div", {}, h("strong", {}, need.title), h("p", {}, need.text), need.command && h("code", {}, need.command)),
+        need.command &&
+          h(
+            "button",
+            {
+              onclick: act(async () => {
+                await navigator.clipboard.writeText(need.command!);
+                toast("Copied: run it in a terminal");
+              }),
+            },
+            "Copy",
+          ),
+        h(
+          "button",
+          { onclick: act(() => (need.button ? api("fix", { id: need.id }) : api("needs"))) },
+          need.button ?? "Check again",
+        ),
+        need.id === "path" &&
+          h(
+            "button",
+            {
+              class: "plain",
+              onclick: () => {
+                localStorage.setItem("hidden-needs", need.id);
+                drawBanners();
+              },
+            },
+            "Hide",
+          ),
+      ),
+    );
+  $("banners").replaceChildren(...banners);
+}
+
+function draw(): void {
+  $("version").textContent = state.version;
+  const listed = view.el.querySelector(".list, .empty") !== null || view.el.childElementCount === 0;
+  $("back").hidden = opened === undefined && listed && !view.leave;
+  view.update();
+  drawTabs();
+  drawBanners();
+}
+
+async function menu(): Promise<void> {
+  document.querySelector(".menu")?.remove();
+  const item = (label: string, work: () => unknown) =>
+    h(
+      "button",
+      {
+        role: "menuitem",
+        onclick: async () => {
+          box.remove();
+          try {
+            await work();
+          } catch (error) {
+            toast((error as Error).message, "bad");
+          }
+        },
+      },
+      label,
+    );
+  const box = h(
+    "div",
+    { class: "menu", role: "menu" },
+    item("Look for updates", () => api("check").then(() => go("updates"))),
+    item("Export my programs…", async () => {
+      if ((await api<{ saved: boolean }>("export")).saved) toast("Saved");
+    }),
+    item("Import programs…", importPrograms),
+    item("Report a problem", () => api("link", { url: "https://github.com/sigmaSd/Chef/issues" })),
+  );
+  document.body.append(box);
+  box.querySelector("button")!.focus();
+  const close = (event: Event) => {
+    if (event instanceof KeyboardEvent ? event.key !== "Escape" : box.contains(event.target as Node)) return;
+    box.remove();
+    document.removeEventListener("pointerdown", close, true);
+    document.removeEventListener("keydown", close, true);
+  };
+  document.addEventListener("pointerdown", close, true);
+  document.addEventListener("keydown", close, true);
+}
+
+async function importPrograms(): Promise<void> {
+  const picked = await api<{ text?: string; names?: string[]; own?: string[] }>("import");
+  if (!picked.text) return;
+  const answer = await dialog(
+    `Install ${picked.names!.length} programs?`,
+    [
+      h("p", {}, picked.names!.join(", ")),
+      picked.own!.length > 0 &&
+        h(
+          "p",
+          { class: "warn-text" },
+          `The file brings recipes of its own, which run with all your rights: ${picked.own!.join(", ")}. Go on only if it's yours.`,
+        ),
+    ],
+    [
+      { label: "Cancel", value: "" },
+      { label: "Install", value: "yes", class: "primary" },
+    ],
+  );
+  if (answer) await api("import", { text: picked.text });
+}
+
+$("back").append(icon("back"));
+$("back").addEventListener("click", back);
+$("more").append(icon("more"));
+$("more").addEventListener("click", () => void menu());
+$("new").addEventListener("click", () => void newRecipe());
+search.addEventListener("input", () => {
+  if (view.el.querySelector(".list, .empty")) view.update();
+  else void show(listView());
+});
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented) return; // the recipe editor's own
+  if (event.key === "f" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    search.focus();
+    search.select();
+  }
+});
+
+const events = new EventSource("/api/events");
+events.addEventListener("message", (event) => {
+  state = JSON.parse(event.data as string) as State;
+  if (!view) void show(listView());
+  else draw();
+});

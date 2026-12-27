@@ -7,17 +7,36 @@
   "license": "MIT",
   "author": "sigmaSd",
   "type": "module",
+  "main": "dist/app/electron.mjs",
+  "scripts": {
+    "dev": "vp build && vp pack && electron . --dev",
+    "dist": "node tools/dist-check.ts && vp build && vp pack && electron-builder --config shell/electron/builder.yml",
+    "appimage": "vp build && vp pack && electron-builder --config shell/electron/builder.yml --linux AppImage",
+    "install-app": "vp run appimage && node tools/install.ts"
+  },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.84"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.4",
+    "@lezer/highlight": "1.2.5",
     "@types/node": "^24.19.5",
+    "codemirror": "6.0.2",
     "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11",
     "typescript": "^7.1.2",
     "vite-plus": "catalog:"
   },
   "engines": {
     "node": ">=24.11"
   },
-  "packageManager": "pnpm@12.11.2"
+  "packageManager": "pnpm@12.11.2",
+  "desktopName": "chef.desktop",
+  "productName": "Chef"
 }

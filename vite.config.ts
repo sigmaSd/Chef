@@ -1,4 +1,5 @@
 // The whole toolchain, through Vite+ (`vp`):
+//   vp build   the window's pages (app/ui/) → app/ui/dist/
 //   vp pack    Chef's programs, each one file → dist/app/ (what the package ships)
 //   vp check   format (Oxfmt), lint (Oxlint) and type-check (TypeScript 7) — at commit (.vite-hooks/pre-commit)
 //   vp lint    lint and type-check, no formatting: while editing
@@ -7,10 +8,14 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 
+const helpers = { linux: "seccomp", win32: "srt-win" }[process.platform as string];
+
 export default defineConfig({
+  root: "app/ui",
+  build: { target: "chrome140" /* Electron's Chromium */, outDir: "dist", emptyOutDir: true },
   pack: {
     // api.mjs is what recipes import as "chef"; runner.mjs runs them
-    entry: { cli: "app/cli.ts", runner: "src/runner.ts", api: "src/api.ts" },
+    entry: { electron: "shell/electron/main.ts", cli: "app/cli.ts", runner: "src/runner.ts", api: "src/api.ts" },
     outDir: "dist/app",
     format: "esm",
     platform: "node",
@@ -19,8 +24,10 @@ export default defineConfig({
     dts: false,
     // dependencies bundled in: the package needs no node_modules (Electron itself is the runtime)
     deps: { alwaysBundle: [/.*/], neverBundle: ["electron"], onlyBundle: false },
-    // srt's helper programs, which can't be bundled
-    copy: [{ from: "node_modules/@anthropic-ai/sandbox-runtime/vendor", to: "dist/app" }],
+    // srt's helper programs for this system, which can't be bundled (macOS needs none)
+    copy: helpers
+      ? [{ from: `node_modules/@anthropic-ai/sandbox-runtime/vendor/${helpers}`, to: "dist/app/vendor" }]
+      : [],
   },
   fmt: {
     printWidth: 120,

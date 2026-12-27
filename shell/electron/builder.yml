@@ -1,0 +1,83 @@
+# Packaging (`vp run dist`, after `vp build` and `vp pack`): electron-builder, into dist/packages/. The package holds
+# Electron, the packed programs (dist/app/) and the built page: no node_modules, everything is bundled. When it starts,
+# Chef copies what recipes run with to its data folder (src/place.ts).
+
+appId: io.github.sigmasd.chef
+productName: Chef
+copyright: Copyright © 2026 sigmaSd
+directories:
+  output: dist/packages
+files:
+  - dist/app/**
+  - app/ui/dist/**
+  - app/icon.png
+  - package.json
+  - "!**/node_modules/**"
+asar: true
+
+linux:
+  target: [AppImage, deb, rpm]
+  category: System
+  icon: app/icon.png
+  executableName: chef
+  maintainer: sigmaSd
+  synopsis: Installs programs from recipes
+  description: Installs the programs no package manager carries, from small TypeScript recipes, and keeps them up to date.
+  syncDesktopName: true # the window belongs to chef.desktop (package.json desktopName)
+  desktop:
+    entry:
+      Name: Chef
+      Comment: Installs programs from recipes
+appImage:
+  artifactName: Chef-${version}-${arch}.AppImage
+# the AppImage's current runtime (libfuse 3 built in); electron-builder's default needs FUSE 2, gone from Fedora
+toolsets:
+  appimage: "1.0.3"
+deb:
+  artifactName: chef_${version}_${arch}.deb
+  # the sandbox's, beside Electron's own
+  depends:
+    [
+      bubblewrap,
+      socat,
+      ripgrep,
+      libgtk-3-0,
+      libnotify4,
+      libnss3,
+      libxss1,
+      libxtst6,
+      xdg-utils,
+      libatspi2.0-0,
+      libuuid1,
+      libsecret-1-0,
+    ]
+rpm:
+  artifactName: chef-${version}.${arch}.rpm
+  depends: [bubblewrap, socat, ripgrep, gtk3, libnotify, nss, libXScrnSaver, libXtst, xdg-utils, at-spi2-core, libuuid]
+  # no /usr/lib/.build-id links: every Electron app ships the same binaries, so two of them installed with dnf conflict
+  fpm: ["--rpm-rpmbuild-define", "_build_id_links none"]
+
+win:
+  target: nsis
+  icon: app/icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: Chef-${version}-setup.exe
+
+mac:
+  target: [dmg, zip] # the zip is what automatic updates download
+  category: public.app-category.developer-tools
+  icon: app/icon.png
+  # not signed with a developer certificate; ad-hoc ("-") because Apple Silicon refuses an app with no signature at all,
+  # and without the hardened runtime, which then rejects Electron's own frameworks
+  identity: "-"
+  hardenedRuntime: false
+
+# Where updates come from (updates.ts). CI publishes the draft once every system's build is in.
+publish:
+  provider: github
+  owner: sigmaSd
+  repo: Chef
+  releaseType: draft

@@ -45,4 +45,5 @@ jobs:
       - name: Fetch Electron's runtime
         run: |
           ELECTRON_RUN_AS_NODE=1 pnpm exec electron -e "console.log(process.versions.node)"
+      - run: pnpm exec vp build && pnpm exec vp pack
       - run: pnpm exec vp test

@@ -1,0 +1,470 @@
+// What the window asks: a small JSON API over engine.ts, behind the guard (guard.ts), and the built pages. Long work is a
+// job: started by one request, followed through /api/events, so the window can be closed over it or show several.
+
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, sep } from "node:path";
+import { around, type DiffLine, diffLines } from "./diff.ts";
+import { type Chef, type Item, MismatchError, type Watch } from "./engine.ts";
+import { CSP, guard } from "./guard.ts";
+import type { Handler } from "./http.ts";
+import type { Progress } from "./progress.ts";
+import { preparePublish } from "./publish.ts";
+import { currentPlatform } from "./recipe.ts";
+import { fix, type Need, needs } from "./setup.ts";
+import type { Choices } from "./store.ts";
+
+export type Job = {
+  id: number;
+  /** The program it works on. */
+  name: string;
+  kind: "install" | "test" | "draft" | "check" | "publish";
+  status: "running" | "done" | "failed";
+  progress?: Progress;
+  /** The last lines of the recipe's log. */
+  log: string[];
+  error?: string;
+  /** What to tell once done: files made, notes… */
+  result?: {
+    files?: string[];
+    commands?: string[];
+    version?: string;
+    notes?: string[];
+    url?: string;
+    paste?: boolean;
+    text?: string;
+    name?: string;
+  };
+};
+
+export type AppItem = Item & {
+  commands: string[];
+  hasIcon: boolean;
+  /** It has a window: it can be opened from here. */
+  opens: boolean;
+  homepage: string;
+  author: string;
+  choices: Choices;
+  /** The site's checks built this very version for this system, twice, with one result. */
+  siteVerified: boolean;
+  onSite: boolean;
+  supported: boolean;
+};
+
+export type State = {
+  version: string;
+  platform: string;
+  /** Installed programs, and the user's recipes. */
+  items: AppItem[];
+  /** The site's. */
+  site: AppItem[];
+  jobs: Job[];
+  needs: Need[];
+  checkedAt: number | undefined;
+  update: { version: string; kind: "ready" | "out" } | undefined;
+};
+
+export type RecipePage = {
+  text: string;
+  origin: "own" | "site" | "published";
+  path: string | undefined;
+  change: (DiffLine | null)[] | undefined;
+  versions: string[];
+};
+
+/** What only the shell around the server can do. */
+export type Shell = {
+  openLink: (url: string) => void;
+  installUpdate: () => void;
+  saveFile: (name: string, text: string) => Promise<boolean>;
+  openFile: () => Promise<string | undefined>;
+};
+
+export type ServerOptions = {
+  chef: Chef;
+  shell: Shell;
+  version: string;
+  secret: string;
+  port: () => number;
+  pages: string;
+  helpers: string;
+};
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+};
+
+class BadRequest extends Error {}
+
+export class Server {
+  #o: ServerOptions;
+  #jobs: Job[] = [];
+  #aborts = new Map<number, AbortController>();
+  #lastJob = 0;
+  #listeners = new Set<() => void>();
+  #needs: Need[] = [];
+  #checkedAt: number | undefined;
+  #update: State["update"];
+
+  constructor(options: ServerOptions) {
+    this.#o = options;
+  }
+
+  /** Reads what the computer lacks, and looks for updates; without waiting. */
+  start(): void {
+    void this.#readNeeds();
+    this.check();
+  }
+
+  stopJobs(): void {
+    for (const abort of this.#aborts.values()) abort.abort();
+  }
+
+  setUpdate(version: string, kind: "ready" | "out"): void {
+    this.#update = { version, kind };
+    this.#changed();
+  }
+
+  check(): void {
+    if (this.#jobs.some((j) => j.kind === "check" && j.status === "running")) return;
+    this.#work("", "check", async (watch) => {
+      const failed = await this.#o.chef.checkUpdates(watch);
+      this.#checkedAt = Date.now();
+      return { notes: failed.map((f) => `${f.name}: ${f.error}`) };
+    });
+  }
+
+  async #readNeeds(): Promise<void> {
+    this.#needs = await needs(this.#o.chef).catch((error: Error) => {
+      console.error(error);
+      return [];
+    });
+    this.#changed();
+  }
+
+  #changed(): void {
+    for (const tell of this.#listeners) tell();
+  }
+
+  #work(name: string, kind: Job["kind"], work: (watch: Watch) => Promise<Job["result"] | void>): Job {
+    if (name && this.#jobs.some((j) => j.name === name && j.status === "running"))
+      throw new BadRequest(`${name} is being worked on already`);
+    const job: Job = { id: ++this.#lastJob, name, kind, status: "running", log: [] };
+    // one finished job per program is enough to read what happened
+    this.#jobs = [...this.#jobs.filter((j) => j.status === "running" || j.name !== name), job];
+    const abort = new AbortController();
+    this.#aborts.set(job.id, abort);
+    const watch: Watch = {
+      signal: abort.signal,
+      onLog: (line) => {
+        job.log.push(line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").slice(0, 2000)); // oxlint-disable-line no-control-regex
+        if (job.log.length > 500) job.log.splice(0, 100);
+        this.#changed();
+      },
+      onProgress: (progress) => {
+        job.progress = progress;
+        this.#changed();
+      },
+    };
+    void work(watch)
+      .then((result) => {
+        job.status = "done";
+        if (result) job.result = result;
+      })
+      .catch((error: Error) => {
+        job.status = "failed";
+        job.error = abort.signal.aborted ? "Stopped" : error.message;
+        if (error instanceof MismatchError) job.log.push(...error.differences);
+      })
+      .finally(() => {
+        this.#aborts.delete(job.id);
+        this.#changed();
+      });
+    this.#changed();
+    return job;
+  }
+
+  #item(name: string): AppItem {
+    const { chef } = this.#o;
+    const item = chef.item(name);
+    const build = chef.store.current(name);
+    const published = chef.site.find(name);
+    const recipe = chef.library.find(name);
+    const known = build?.description ?? (recipe && chef.store.description(recipe.hash));
+    const platform = currentPlatform();
+    const platforms = known?.platforms ?? published?.platforms;
+    return {
+      ...item,
+      commands: known ? Object.keys(known.bin) : (published?.commands ?? []),
+      hasIcon: build?.description.desktop?.icon !== undefined,
+      opens: build?.description.desktop !== undefined,
+      homepage: known?.homepage || published?.homepage || "",
+      author: item.origin === "own" ? "" : (published?.author ?? ""),
+      choices: chef.store.choices(name),
+      siteVerified: published?.locks.some((l) => l.platform === platform) ?? false,
+      onSite: published !== undefined,
+      supported: platforms === undefined || platforms.includes(platform),
+    };
+  }
+
+  state(): State {
+    const { chef } = this.#o;
+    return {
+      version: this.#o.version,
+      platform: currentPlatform(),
+      items: chef.items().map((i) => this.#item(i.name)),
+      site: chef.site.known().map((r) => this.#item(r.name)),
+      jobs: this.#jobs.map((j) => ({ ...j, log: j.log.slice(-200) })),
+      needs: this.#needs,
+      checkedAt: this.#checkedAt,
+      update: this.#update,
+    };
+  }
+
+  /** The state, sent again when something changes; at most ten times a second. */
+  #events(signal: AbortSignal): Response {
+    const encoder = new TextEncoder();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stop = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start: (stream) => {
+        const send = () => {
+          timer = undefined;
+          stream.enqueue(encoder.encode(`data: ${JSON.stringify(this.state())}\n\n`));
+        };
+        const tell = () => (timer ??= setTimeout(send, 100));
+        stop = () => {
+          clearTimeout(timer);
+          this.#listeners.delete(tell);
+        };
+        this.#listeners.add(tell);
+        signal.addEventListener("abort", stop);
+        send();
+      },
+      cancel: () => stop(),
+    });
+    return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  }
+
+  async #recipe(name: string): Promise<RecipePage> {
+    const { chef } = this.#o;
+    const recipe = chef.library.find(name);
+    const published = chef.site.find(name);
+    if (!recipe && !published) throw new BadRequest(`There is no recipe "${name}"`);
+    const change = recipe && (await chef.recipeChange(name).catch(() => undefined));
+    return {
+      text: recipe?.text ?? (await chef.site.text(published!)),
+      origin: recipe?.origin ?? "published",
+      path: recipe?.path,
+      change: change && around(diffLines(change.before, change.after)).map((line) => line ?? null),
+      versions: [],
+    };
+  }
+
+  /** What a POST to /api/<action> does. */
+  async #act(action: string, body: Record<string, unknown>): Promise<unknown> {
+    const { chef, shell } = this.#o;
+    const name = String(body.name ?? "");
+    const text = String(body.text ?? "");
+    const version = typeof body.version === "string" && body.version !== "" ? body.version : undefined;
+    const install = (app: string, wanted?: string) =>
+      this.#work(app, "install", async (watch) => {
+        const { build, notes } = await chef.install(app, { version: wanted, watch });
+        return { version: build.version, commands: Object.keys(build.description.bin), notes };
+      });
+    switch (action) {
+      case "check":
+        this.check();
+        return {};
+      case "install":
+        return { job: install(name, version).id };
+      case "update-all": {
+        // a recipe that changed waits for its yes: what is installed here is still the one agreed to
+        const names = chef
+          .items()
+          .filter((i) => i.hasUpdate && !this.#jobs.some((j) => j.name === i.name && j.status === "running"));
+        for (const item of names) install(item.name);
+        return {};
+      }
+      case "stop":
+        this.#aborts.get(Number(body.job))?.abort();
+        return {};
+      case "dismiss":
+        this.#jobs = this.#jobs.filter((j) => j.id !== Number(body.job) || j.status === "running");
+        break;
+      case "rollback":
+        return { notes: (await chef.rollback(name)).notes };
+      case "uninstall":
+        await chef.uninstall(name);
+        break;
+      case "open":
+        this.#open(name);
+        break;
+      case "choose": {
+        const { pinned, args, env, menuName, group } = body.change as Record<string, unknown>;
+        const change: Choices = {
+          ...(pinned !== undefined && { pinned: (pinned as string | null) || undefined }),
+          ...(args !== undefined && { args: args as string[] }),
+          ...(env !== undefined && { env: env as Record<string, string> }),
+          ...(menuName !== undefined && { menuName: String(menuName ?? "").trim() || undefined }),
+          ...(group !== undefined && { group: String(group ?? "").trim() || undefined }),
+        };
+        const notes = chef.choose(name, change);
+        this.#changed();
+        return { notes };
+      }
+      case "versions":
+        return { versions: await chef.versions(name) };
+      case "recipe":
+        return await this.#recipe(name);
+      case "edit":
+        if (!chef.library.find(name)) await chef.takeFromSite(name);
+        chef.library.edit(name);
+        break;
+      case "save":
+        chef.saveOwn(name, text);
+        break;
+      case "discard": // the user's recipe; an installed program needs one, so the site's takes its place there
+        if (chef.store.current(name) && !chef.library.read(name, "site")) await chef.takeFromSite(name);
+        chef.library.remove(name, "own");
+        break;
+      case "accept":
+        await chef.acceptRecipe(name);
+        break;
+      case "keep":
+        await chef.keepOwn(name);
+        break;
+      case "test":
+        return {
+          job: this.#work(name, "test", async (watch) => {
+            const build = await chef.test(name, { version, watch });
+            const files = Object.keys(build.manifest).filter((path) => build.manifest[path] !== "folder");
+            return { version: build.version, files: files.slice(0, 200), commands: Object.keys(build.description.bin) };
+          }).id,
+        };
+      case "draft":
+        return {
+          job: this.#work(String(body.link ?? ""), "draft", async (watch) => {
+            const draft = await chef.draft(String(body.link ?? ""), watch);
+            return { name: draft.name, text: draft.text, notes: draft.note ? [draft.note] : [] };
+          }).id,
+        };
+      case "publish":
+        return {
+          job: this.#work(name, "publish", async () => {
+            const { url, paste } = await preparePublish(chef, name);
+            return { url, paste };
+          }).id,
+        };
+      case "link": {
+        const url = String(body.url ?? "");
+        if (!url.startsWith("https://") || !URL.canParse(url)) throw new BadRequest("Not a web address");
+        shell.openLink(url);
+        return {};
+      }
+      case "fix":
+        await fix(body.id === "path" ? "path" : "sandbox", chef, this.#o.helpers);
+        await this.#readNeeds();
+        break;
+      case "needs":
+        await this.#readNeeds();
+        break;
+      case "install-update":
+        shell.installUpdate();
+        return {};
+      case "export":
+        return { saved: await shell.saveFile("chef-programs.json", chef.exportSetup()) };
+      case "import": {
+        // twice: first what is in the file, for the user to read; then, agreed to, the very same text
+        if (!text) {
+          const picked = await shell.openFile();
+          if (picked === undefined) return {};
+          const { apps } = JSON.parse(picked) as { apps?: { name?: unknown; own?: unknown }[] };
+          if (!Array.isArray(apps)) throw new BadRequest("This isn't a list of programs from Chef");
+          const names = (list: { name?: unknown }[]) => list.map((a) => String(a.name));
+          return { text: picked, names: names(apps), own: names(apps.filter((a) => typeof a.own === "string")) };
+        }
+        for (const app of chef.importSetup(text)) if (!chef.store.current(app.name)) install(app.name);
+        break;
+      }
+      default:
+        throw new BadRequest(`There is no "${action}"`);
+    }
+    this.#changed();
+    return {};
+  }
+
+  /** Starts a program that has a window, on its own. */
+  #open(name: string): void {
+    const { chef } = this.#o;
+    const build = chef.store.current(name);
+    const desktop = build?.description.desktop;
+    if (!build || !desktop) throw new BadRequest(`${name} has no window to open`);
+    const { bin, args, env } = build.description;
+    const choices = chef.store.choices(name);
+    const program = join(chef.paths.apps, name, build.folder, bin[desktop.bin ?? Object.keys(bin)[0]!]!);
+    const child = spawn(program, [...args, ...(choices.args ?? []), ...(desktop.args ?? [])], {
+      detached: true,
+      stdio: "ignore",
+      shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(program),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, APPIMAGE: undefined, ...env, ...choices.env },
+    });
+    child.once("error", (error) => console.error(`${name}: ${error.message}`));
+    child.unref();
+  }
+
+  #icon(name: string): Response {
+    const { chef } = this.#o;
+    const build = chef.store.current(name);
+    const icon = build?.description.desktop?.icon;
+    if (!build || !icon) return new Response(null, { status: 404 });
+    // a link in the output stays inside it (output.ts)
+    const path = join(chef.paths.apps, name, build.folder, icon);
+    if (!existsSync(path) || statSync(path).size > 5_000_000) return new Response(null, { status: 404 });
+    // an svg is a page of its own when opened as one: nothing in it may run
+    const headers = {
+      "content-type": TYPES[extname(icon).toLowerCase()]!,
+      "content-security-policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+    };
+    return new Response(readFileSync(path), { headers });
+  }
+
+  #page(path: string): Response {
+    const file = normalize(join(this.#o.pages, path === "/" ? "index.html" : decodeURIComponent(path)));
+    if (!file.startsWith(this.#o.pages + sep) || !existsSync(file) || !statSync(file).isFile())
+      return new Response("Not found", { status: 404 });
+    return new Response(readFileSync(file), {
+      headers: { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "content-security-policy": CSP },
+    });
+  }
+
+  answer: Handler = async (request) => {
+    const refused = guard(request, { secret: this.#o.secret, port: this.#o.port });
+    if (refused) return refused;
+    const { pathname } = new URL(request.url);
+    const secure = (response: Response) => {
+      response.headers.set("x-content-type-options", "nosniff");
+      response.headers.set("referrer-policy", "no-referrer");
+      return response;
+    };
+    if (!pathname.startsWith("/api/")) return secure(this.#page(pathname));
+    const action = pathname.slice("/api/".length);
+    if (request.method === "GET") {
+      if (action === "state") return secure(Response.json(this.state()));
+      if (action === "events") return secure(this.#events(request.signal));
+      if (action.startsWith("icon/")) return secure(this.#icon(decodeURIComponent(action.slice("icon/".length))));
+      return secure(new Response("Not found", { status: 404 }));
+    }
+    try {
+      return secure(Response.json((await this.#act(action, (await request.json()) as Record<string, unknown>)) ?? {}));
+    } catch (error) {
+      if (!(error instanceof BadRequest)) console.error(error);
+      return secure(Response.json({ error: (error as Error).message }, { status: 400 }));
+    }
+  };
+}
