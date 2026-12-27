@@ -81,16 +81,39 @@ export function compareManifests(expected: Manifest, actual: Manifest): string[]
     .map((path) => `${!(path in expected) ? "added" : !(path in actual) ? "missing" : "changed"}: ${path}`);
 }
 
-/** Checks that a build made every command it promised. */
-export function checkCommands(manifest: Manifest, bin: Record<string, string>): void {
+/** Where a path leads in the output, through its links. */
+function follow(manifest: Manifest, path: string): string {
+  let at = posix.normalize(path.replaceAll("\\", "/"));
+  for (let hops = 0; manifest[at]?.startsWith("link:") && hops < 20; hops++)
+    at = posix.normalize(posix.join(posix.dirname(at), manifest[at]!.slice("link:".length)));
+  return at;
+}
+
+/** The programs of an output, the ones nearest its top first: what a recipe's `bin` could name. */
+export function programsOf(manifest: Manifest, windows = process.platform === "win32"): string[] {
+  return Object.keys(manifest)
+    .filter((path) => (windows ? /\.(exe|cmd|bat)$/i.test(path) : manifest[path]!.startsWith("program:")))
+    .filter((path) => !/\.(so|dylib|dll)(\.|$)/i.test(path))
+    .sort((a, b) => a.split("/").length - b.split("/").length || (a < b ? -1 : 1));
+}
+
+/**
+ * Checks that a build made every command it promised, and gives where each is: on Windows, `bin: ["zola"]` finds zola.exe,
+ * so that a recipe says it once for every system.
+ */
+export function checkCommands(manifest: Manifest, bin: Record<string, string>): Record<string, string> {
+  const found: Record<string, string> = {};
   for (const [command, path] of Object.entries(bin)) {
-    let at = posix.normalize(path.replaceAll("\\", "/"));
-    for (let hops = 0; manifest[at]?.startsWith("link:") && hops < 20; hops++)
-      at = posix.normalize(posix.join(posix.dirname(at), manifest[at]!.slice("link:".length)));
-    const kind = manifest[at]?.split(":")[0];
-    if (kind === undefined || kind === "folder" || kind === "link")
-      throw new Error(`The recipe didn't make "${path}", which its command "${command}" needs`);
-    if (kind === "file" && process.platform !== "win32")
+    const names = process.platform === "win32" ? [path, `${path}.exe`, `${path}.cmd`] : [path];
+    const name = names.find((n) => /^(file|program):/.test(manifest[follow(manifest, n)] ?? ""));
+    if (name === undefined) {
+      const made = programsOf(manifest).slice(0, 10);
+      const hint = made.length > 0 ? `. The programs it made: ${made.join(", ")}` : "";
+      throw new Error(`The recipe didn't make "${path}", which its command "${command}" needs${hint}`);
+    }
+    if (process.platform !== "win32" && manifest[follow(manifest, name)]!.startsWith("file:"))
       throw new Error(`"${path}" isn't executable: the recipe must chmod it (command "${command}")`);
+    found[command] = name;
   }
+  return found;
 }

@@ -80,7 +80,9 @@ const PRIVATE_NETWORKS = [
 
 function config(places: Required<SandboxPlaces>): SandboxRuntimeConfig {
   // the helpers too: on Linux one of them starts the command, from inside
-  const chef = [dirname(places.runner), dirname(places.api), dirname(places.node), places.helpers];
+  // Electron on macOS is a whole folder, Electron.app, its libraries beside the program's own folder
+  const node = places.node.match(/^.*?\.app(?=\/Contents\/)/)?.[0] ?? dirname(places.node);
+  const chef = [dirname(places.runner), dirname(places.api), node, places.helpers];
   // Node looks for one above every program: macOS says "not permitted" for a hidden one, and Node stops there
   const described = packageOf(places.runner);
   if (described) chef.push(described);

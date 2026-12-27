@@ -27,6 +27,10 @@ export const github = {
     const release = await json(`https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
     return (release as { assets: { name: string }[] }).assets.map((a) => a.name);
   },
+  /** What the project says it is. */
+  async about(repo: string): Promise<string> {
+    return ((await json(`https://api.github.com/repos/${repo}`)) as { description?: string | null }).description ?? "";
+  },
   /** The address of a release's file. */
   asset(repo: string, tag: string, file: string): string {
     return `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(file)}`;

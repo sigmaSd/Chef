@@ -4,6 +4,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkChoices, checkDescription, type Description, isVersion, supports } from "./check.ts";
+import { type Draft, readProject, writeProbe, writeRecipe } from "./draft.ts";
 import { Library, type RecipeFile } from "./library.ts";
 import { link, linkPath, unlink } from "./links.ts";
 import { addToMenu, removeFromMenu } from "./menu.ts";
@@ -287,7 +288,7 @@ export class Chef {
       async (_, work) => {
         const out = join(work, "out");
         const manifest: Manifest = await readOutput(out);
-        checkCommands(manifest, description.bin);
+        const bin = checkCommands(manifest, description.bin);
         if (description.desktop?.icon && !manifest[description.desktop.icon.replace(/^(\.\/)+/, "")])
           throw new Error(`The recipe didn't make its icon, ${description.desktop.icon}`);
         const outputHash = hashManifest(manifest);
@@ -304,7 +305,7 @@ export class Chef {
           outputHash,
           verified: lock !== undefined,
           origin: recipe.origin,
-          description,
+          description: { ...description, bin },
           manifest,
           builtAt: Date.now(),
         };
@@ -411,6 +412,24 @@ export class Chef {
       own: b.origin === "own" ? this.library.read(b.app, "own")?.text : undefined,
     }));
     return `${JSON.stringify({ chef: 1, apps }, null, 2)}\n`;
+  }
+
+  /** Writes a recipe for a GitHub project, from its last release's files: a draft to look at, not yet saved. */
+  async draft(link: string, watch: Watch = {}): Promise<Draft> {
+    const project = await readProject(link);
+    const mine = project.files[currentPlatform()];
+    if (!mine)
+      return { name: project.name, text: writeRecipe(project), note: "No file of the release is for this computer" };
+    // unpacked as it is, in the sandbox, to see what is inside
+    const probe = join(this.paths.cache, "draft.ts");
+    writeFileSync(probe, writeProbe(project, mine));
+    const made = await this.#sandbox.run(
+      probe,
+      { ask: "build", version: project.version, platform: currentPlatform() },
+      (_, work) => readOutput(join(work, "out")),
+      { onLog: lines(watch), signal: watch.signal },
+    );
+    return { name: project.name, text: writeRecipe(project, made) };
   }
 
   /** The user's own recipe, new or changed. */

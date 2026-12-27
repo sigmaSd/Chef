@@ -66,3 +66,10 @@ export function currentPlatform(): Platform {
     throw new Error(`Chef doesn't support ${process.platform}-${process.arch}`);
   return `${os}-${process.arch}` as Platform;
 }
+
+/** What differs from one platform to another: `pick(platform, { "linux-x64": "…", "macos-arm64": "…" })`. */
+export function pick<T>(platform: Platform, choices: Partial<Record<Platform, T>>): T {
+  const choice = choices[platform];
+  if (choice === undefined) throw new Error(`This recipe has nothing for ${platform}`);
+  return choice;
+}
