@@ -149,79 +149,132 @@ function mainButton(item: AppItem): HTMLElement | undefined {
   return item.opens ? button("Open", () => api("open", { name: item.name })) : undefined;
 }
 
-function row(item: AppItem): HTMLElement {
-  const job = jobOf(item.name);
-  const versions =
-    item.installed === undefined ? "" : item.hasUpdate ? `${item.installed} → ${item.latest}` : item.installed;
+/** A list has little room: the version it goes to is enough, but where updates are the subject. */
+function versions({ installed = "", latest, hasUpdate }: { installed?: string; latest?: string; hasUpdate: boolean }) {
+  return hasUpdate ? `${tab === "updates" ? `${installed} ` : ""}→ ${latest}` : installed;
+}
+
+type Tile = {
+  picture: HTMLElement;
+  name: string;
+  version: string;
+  /** What there is to say, in the place of the version. */
+  note?: { text: string; kind: "warn" | "bad" | "" } | undefined;
+  about?: string | undefined;
+  verified?: boolean;
+  title: string;
+  job: Job | undefined;
+  open: (event: Event) => void;
+  action: HTMLElement | undefined;
+};
+
+/** One program in a list: all of it leads to its page, but its button. */
+function tile({ picture, name, version, note, about, verified, title, job, open, action }: Tile): HTMLElement {
+  const running = job?.status === "running" ? job : undefined;
+  const p = running?.progress;
+  const bar = running && h("progress", { max: 1, "aria-label": `Progress of ${name}` });
+  if (bar && p && p.total > 0) bar.value = p.done / p.total;
   return h(
     "li",
-    { class: "row" },
-    picture(item),
+    { class: "row", title },
+    picture,
     h(
       "button",
-      { class: "row-text", onclick: () => open(item.name) },
+      { class: "row-text", onclick: open },
       h(
         "span",
         { class: "row-title" },
-        h("strong", {}, item.name),
-        h("span", { class: "version" }, versions),
-        ...badges(item),
+        h("strong", {}, name),
+        verified && h("span", { class: "verified", role: "img", "aria-label": "Verified" }, icon("shield")),
+        about !== undefined && version && h("span", { class: "badge" }, version),
       ),
-      h("span", { class: "row-about" }, item.description || item.commands.join(", ")),
+      bar ??
+        (note
+          ? h("span", { class: `row-about ${note.kind}` }, note.text)
+          : h("span", { class: about === undefined ? "row-about version" : "row-about about" }, about ?? version)),
     ),
-    job?.status === "running"
-      ? progress(job)
-      : h(
-          "div",
-          { class: "row-actions" },
-          job?.status === "failed" && h("button", { class: "plain bad", onclick: () => open(item.name) }, "Failed"),
-          mainButton(item),
-        ),
+    running
+      ? h("button", { class: "plain", onclick: act(() => api("stop", { job: running.id })) }, "Stop")
+      : (action ?? false),
   );
+}
+
+/** `about`: with its description, where programs are chosen; otherwise its version, and what is particular to it. */
+function row(item: AppItem, about = false): HTMLElement {
+  const job = jobOf(item.name);
+  const version = about ? (item.installed === undefined ? "" : "Installed") : versions(item);
+  const note = (text: string, kind: "warn" | "bad" | "" = "") => ({ text, kind });
+  const notes =
+    job?.status === "failed"
+      ? note("Failed", "bad")
+      : !item.supported
+        ? note("Not for this system")
+        : recipeWaits(item) && !about
+          ? note("Changed", "warn")
+          : !about && item.installed !== undefined && item.origin === "own" && item.recipeChanged
+            ? note("Edited since installed", "warn")
+            : undefined;
+  return tile({
+    picture: picture(item),
+    name: item.name,
+    version: item.pinned === undefined || about ? version : `Stays at ${item.pinned}`,
+    note: notes,
+    about: about ? item.description || item.commands.join(", ") : undefined,
+    verified: about && item.siteVerified,
+    title: item.description || item.commands.join(", "),
+    job,
+    open: () => open(item.name),
+    // nothing beside Install and the like where programs are chosen
+    action:
+      about && !item.hasUpdate && !recipeWaits(item) && item.installed !== undefined ? undefined : mainButton(item),
+  });
 }
 
 /** A package of another package manager. */
 function providedRow(item: Provided): HTMLElement {
   const job = jobOf(`${item.provider}/${item.name}`);
-  const many = item.commands.length > 1 ? item.commands.join(", ") : "";
-  const remove = async () => {
-    const answer = await dialog(
-      `Remove ${item.name}?`,
-      [h("p", {}, `${item.provider} removes it.${many && ` Its commands: ${many}.`}`)],
-      [
-        { label: "Cancel", value: "" },
-        { label: "Remove", value: "yes", class: "danger" },
-      ],
-    );
-    if (answer) await api("uninstall", { provider: item.provider, name: item.name });
-  };
   const update = () => api("install", { provider: item.provider, name: item.name });
-  return h(
-    "li",
-    { class: "row" },
-    letter(item.name),
-    h(
-      "div",
-      { class: "row-text" },
-      h(
-        "span",
-        { class: "row-title" },
-        h("strong", {}, item.name),
-        h("span", { class: "version" }, item.hasUpdate ? `${item.version} → ${item.latest}` : item.version),
-      ),
-      h("span", { class: "row-about" }, job?.status === "failed" ? (job.error ?? "") : item.description || many),
-    ),
-    job?.status === "running"
-      ? progress(job)
-      : h(
-          "div",
-          { class: "row-actions" },
-          job?.status === "failed" && h("span", { class: "bad" }, "Failed"),
-          item.page && h("button", { class: "plain", onclick: act(() => api("link", { url: item.page })) }, "Releases"),
-          h("button", { class: "plain", onclick: act(remove) }, "Remove"),
-          item.hasUpdate && h("button", { class: "primary", onclick: act(update) }, "Update"),
-        ),
+  return tile({
+    picture: letter(item.name),
+    name: item.name,
+    version: versions({ ...item, installed: item.version }),
+    note: job?.status === "failed" ? { text: "Failed", kind: "bad" } : undefined,
+    title: item.description || item.commands.join(", "),
+    job,
+    open: act(() => providedDialog(item, job)),
+    action: item.hasUpdate ? h("button", { class: "primary", onclick: act(update) }, "Update") : undefined,
+  });
+}
+
+/** What there is to know of such a package, and removing it. */
+async function providedDialog(item: Provided, job: Job | undefined): Promise<void> {
+  const answer = await dialog(
+    item.name,
+    [
+      h("p", { class: "muted" }, `${item.version}, from ${item.provider}`),
+      ...(item.description ? [h("p", {}, item.description)] : []),
+      ...(item.commands.length > 0
+        ? [h("div", { class: "commands" }, ...item.commands.map((c) => h("code", {}, c)))]
+        : []),
+      ...(job?.status === "failed" ? [h("p", { class: "error" }, job.error ?? "It failed")] : []),
+    ],
+    [
+      { label: "Close", value: "" },
+      ...(item.page ? [{ label: "Releases", value: "page" }] : []),
+      { label: "Remove", value: "remove", class: "danger" },
+    ],
   );
+  if (answer === "page") await api("link", { url: item.page });
+  if (answer !== "remove") return;
+  const sure = await dialog(
+    `Remove ${item.name}?`,
+    [h("p", {}, `${item.provider} removes it.`)],
+    [
+      { label: "Cancel", value: "" },
+      { label: "Remove", value: "yes", class: "danger" },
+    ],
+  );
+  if (sure) await api("uninstall", { provider: item.provider, name: item.name });
 }
 
 function provided(): Provided[] {
@@ -276,8 +329,8 @@ async function providersDialog(): Promise<void> {
   }
 }
 
-function list(items: AppItem[]): HTMLElement {
-  return h("ul", { class: "list" }, ...items.map(row));
+function list(items: AppItem[], about = false): HTMLElement {
+  return h("ul", { class: about ? "list wide" : "list" }, ...items.map((item) => row(item, about)));
 }
 
 const empty = (title: string, text: string, ...more: HTMLElement[]) =>
@@ -294,7 +347,7 @@ function matching(items: AppItem[]): AppItem[] {
 // ---- the lists
 
 function listView(): View {
-  const el = h("div", { class: "page" });
+  const el = h("div", { class: "page lists" });
   let shown = "";
   return {
     el,
@@ -379,8 +432,9 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
         ready.length > 1 &&
           h("button", { class: "primary", onclick: act(() => api("update-all")) }, `Update all ${ready.length}`),
       ),
-      ...(items.length > 0 ? [list(items)] : []),
-      ...(theirs.length > 0 ? [h("ul", { class: "list" }, ...theirs.map(providedRow))] : []),
+      ...(items.length + theirs.length > 0
+        ? [h("ul", { class: "list wide" }, ...items.map((i) => row(i)), ...theirs.map(providedRow))]
+        : []),
       ...(items.length + theirs.length === 0 ? [empty(running ? "Looking…" : "Everything is up to date", "")] : []),
       ...(problems.length > 0
         ? [
@@ -413,7 +467,7 @@ const LISTS: Record<Tab, () => HTMLElement[]> = {
         ),
       ];
     // what this computer can use first
-    return [list([...items.filter((i) => i.supported), ...items.filter((i) => !i.supported)])];
+    return [list([...items.filter((i) => i.supported), ...items.filter((i) => !i.supported)], true)];
   },
 };
 
