@@ -23,6 +23,13 @@ const SHOTS: Shot[] = [
   { name: "installed", path: "/", theme: "dark", before: tab("Installed") },
   { name: "discover", path: "/", theme: "light", before: tab("Discover") },
   {
+    name: "recipe",
+    path: "/",
+    theme: "dark",
+    before: `${tab("Discover")};
+      setTimeout(() => [...document.querySelectorAll(".row-text")].find((r) => r.textContent.startsWith("ripgrep-all")).click(), 300)`,
+  },
+  {
     name: "editor",
     path: "/",
     theme: "dark",
