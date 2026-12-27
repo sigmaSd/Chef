@@ -1,0 +1,31 @@
+# A pull request: the recipes it changes are built twice on each system, in the sandbox. Recipes are other people's code,
+# so this has no secret and may only read.
+name: Check
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge, and what it is merged into
+          persist-credentials: false
+      - uses: ./.github/actions/chef
+      - run: |
+          changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- 'recipes/*.ts' | sed 's|^recipes/||; s|\.ts$||' | paste -sd, -)
+          node chef/tools/site.ts build . results --strict --only "$changed"

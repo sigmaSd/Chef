@@ -19,6 +19,7 @@ import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Job } from "./runner.ts";
+import { PROGRESS } from "./progress.ts";
 
 type Ask = Job extends infer J ? (J extends Job ? Omit<J, "recipe" | "work" | "api"> : never) : never;
 
@@ -43,6 +44,14 @@ export type RunOptions = {
 };
 
 const windows = process.platform === "win32";
+
+/** The end of what a recipe said, without its progress (progress.ts). */
+const said = (tail: string) =>
+  tail
+    .split("\n")
+    .filter((line) => !line.includes(PROGRESS.trim()))
+    .join("\n")
+    .trim();
 
 // Electron as plain Node; and fetch() through srt's proxy, or the user's own
 const vars = { ELECTRON_RUN_AS_NODE: "1", NODE_USE_ENV_PROXY: "1" };
@@ -239,7 +248,7 @@ export class Sandbox {
         child.once("close", resolve);
       });
       if (!exists(join(work, "answer.json")))
-        throw new Error(`The recipe stopped without an answer (${code ?? "killed"}): ${tail.trim()}`);
+        throw new Error(`The recipe stopped without an answer (${code ?? "killed"}): ${said(tail)}`);
     } finally {
       clearTimeout(timer);
       if (!trusted) SandboxManager.cleanupAfterCommand();
