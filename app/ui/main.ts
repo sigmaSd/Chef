@@ -96,18 +96,16 @@ function badges(item: AppItem): HTMLElement[] {
   return found;
 }
 
-function progress(job: Job): HTMLElement {
-  const p = job.progress;
-  const mb = (n: number) => (n / 1e6).toFixed(1);
-  const bar = h("progress", { max: 1, "aria-label": `Progress of ${job.name}` });
+/** Moves a job's bar; without a total it only shows that something goes on. */
+function setBar(bar: HTMLProgressElement, { progress: p }: Job): void {
   if (p && p.total > 0) bar.value = p.done / p.total;
-  return h(
-    "div",
-    { class: "progress" },
-    bar,
-    h("span", {}, p ? (p.total > 0 ? `${mb(p.done)} of ${mb(p.total)} MB` : `${mb(p.done)} MB`) : "Working"),
-    h("button", { class: "plain", onclick: act(() => api("stop", { job: job.id })) }, "Stop"),
-  );
+  else bar.removeAttribute("value");
+}
+
+function progressText({ progress: p }: Job): string {
+  const mb = (n: number) => (n / 1e6).toFixed(1);
+  if (!p) return "Working";
+  return p.total > 0 ? `${mb(p.done)} of ${mb(p.total)} MB` : `${mb(p.done)} MB`;
 }
 
 /** Installs, after saying what isn't known of a stranger's program. */
@@ -169,9 +167,11 @@ type Card = {
 /** One program in a list: all of it leads to its page, but its button. */
 function card({ picture, name, verified, marks, about, commands, job, open, action }: Card): HTMLElement {
   const running = job?.status === "running" ? job : undefined;
-  const p = running?.progress;
   const bar = running && h("progress", { max: 1, "aria-label": `Progress of ${name}` });
-  if (bar && p && p.total > 0) bar.value = p.done / p.total;
+  if (bar) {
+    bar.dataset.job = String(running.id); // the list moves it (listView)
+    setBar(bar, running);
+  }
   const names = commands.join("  ");
   return h(
     "li",
@@ -345,8 +345,12 @@ function listView(): View {
   return {
     el,
     update() {
-      // redrawn only when it would differ: a click must not lose its button to a log line
-      const jobs = state.jobs.map((j) => [j.id, j.status, j.progress]);
+      // redrawn only when it would differ: a click must not lose its button to a log line, or to a bar that moves
+      for (const bar of el.querySelectorAll<HTMLProgressElement>("progress[data-job]")) {
+        const job = state.jobs.find((j) => String(j.id) === bar.dataset.job);
+        if (job) setBar(bar, job);
+      }
+      const jobs = state.jobs.map((j) => [j.id, j.status]);
       const key = JSON.stringify([
         tab,
         search.value,
@@ -470,8 +474,57 @@ function code(text: string): HTMLElement {
   return h("pre", { class: "code", tabIndex: 0 }, text);
 }
 
-function jobBox(job: Job): HTMLElement {
-  const r = job.result;
+/**
+ * A job's box, in its place on a page. While the job runs, the same box is kept and only what is new is written: a log being
+ * read must not close, nor a button go away under a click.
+ */
+function jobPanel(): { el: HTMLElement; update(job: Job | undefined): void } {
+  const el = h("div");
+  let shown = "";
+  let id: number | undefined; // of the job `follow` is for
+  let follow: ((job: Job) => void) | undefined;
+  return {
+    el,
+    update(job) {
+      const next = JSON.stringify(job);
+      if (next === shown) return;
+      shown = next ?? "";
+      if (job?.status === "running" && job.id === id && follow) return follow(job);
+      const reading = job?.id === id && el.querySelector<HTMLDetailsElement>(".log")?.open === true;
+      id = job?.id;
+      follow = undefined;
+      if (!job) return el.replaceChildren();
+      if (job.status === "running") {
+        const running = runningBox(job);
+        follow = running.follow;
+        el.replaceChildren(running.el);
+      } else el.replaceChildren(jobBox(job, reading));
+    },
+  };
+}
+
+/** The log, folded; opened, it shows its end, and follows it until the reader scrolls up. */
+function logBox(lines: string[], open: boolean): { el: HTMLElement; write(lines: string[]): void } {
+  const text = code("");
+  const el = h("details", { class: "log", open }, h("summary", {}, "Log"), text);
+  let written: string[] = [];
+  const toEnd = () => (text.scrollTop = text.scrollHeight);
+  const write = (now: string[]) => {
+    const atEnd = text.scrollTop + text.clientHeight >= text.scrollHeight - 20;
+    const more = now.length >= written.length && written.every((line, i) => line === now[i]);
+    // added after what is there, which keeps what the reader selected; the start of a long log is dropped (src/server.ts)
+    if (more) text.append(...now.slice(written.length).map((line) => `${line}\n`));
+    else text.textContent = now.map((line) => `${line}\n`).join("");
+    written = [...now];
+    el.hidden = now.length === 0;
+    if (atEnd) toEnd();
+  };
+  write(lines);
+  el.addEventListener("toggle", toEnd);
+  return { el, write };
+}
+
+function runningBox(first: Job): { el: HTMLElement; follow: (job: Job) => void } {
   const doing = {
     install: "Installing",
     test: "Testing",
@@ -479,64 +532,87 @@ function jobBox(job: Job): HTMLElement {
     check: "Checking",
     publish: "Testing before publishing",
     provider: "Working",
-  }[job.kind];
+  }[first.kind];
+  const bar = h("progress", { max: 1, "aria-label": `Progress of ${first.name}` });
+  const amount = h("span");
+  const log = logBox(first.log, false);
+  const follow = (job: Job) => {
+    setBar(bar, job);
+    amount.textContent = progressText(job);
+    log.write(job.log);
+  };
+  follow(first);
+  const el = h(
+    "section",
+    { class: "job running" },
+    h("strong", {}, `${doing} ${first.name}`),
+    h(
+      "div",
+      { class: "progress" },
+      bar,
+      amount,
+      h("button", { class: "plain", onclick: act(() => api("stop", { job: first.id })) }, "Stop"),
+    ),
+    log.el,
+  );
+  return { el, follow };
+}
+
+/** A job that ended; `reading`: its log was open. */
+function jobBox(job: Job, reading: boolean): HTMLElement {
+  const r = job.result;
   const box = h("section", { class: `job ${job.status}` });
-  if (job.status === "running") box.append(h("strong", {}, `${doing} ${job.name}`), progress(job));
-  else {
-    const done = {
-      install: `Installed ${r?.version ?? ""}`,
-      test: `The recipe works: ${r?.version ?? ""}`,
-      draft: "Read",
-      check: "Checked",
-      publish: "Ready to publish",
-      provider: "Done",
-    }[job.kind];
+  const done = {
+    install: `Installed ${r?.version ?? ""}`,
+    test: `The recipe works: ${r?.version ?? ""}`,
+    draft: "Read",
+    check: "Checked",
+    publish: "Ready to publish",
+    provider: "Done",
+  }[job.kind];
+  box.append(
+    h(
+      "div",
+      { class: "job-title" },
+      h("strong", {}, job.status === "failed" ? "It failed" : done),
+      h("button", { class: "plain", onclick: act(() => api("dismiss", { job: job.id })) }, "Hide"),
+    ),
+  );
+  if (job.error) box.append(h("p", { class: "error" }, job.error));
+  for (const note of r?.notes ?? []) box.append(h("p", { class: "warn-text" }, note));
+  if (r?.commands && job.kind === "test") box.append(h("p", {}, `Commands: ${r.commands.join(", ")}`));
+  if (r?.files) box.append(h("details", {}, h("summary", {}, `${r.files.length} files`), code(r.files.join("\n"))));
+  if (r?.url)
     box.append(
       h(
-        "div",
-        { class: "job-title" },
-        h("strong", {}, job.status === "failed" ? "It failed" : done),
-        h("button", { class: "plain", onclick: act(() => api("dismiss", { job: job.id })) }, "Hide"),
+        "p",
+        {},
+        r.paste
+          ? "Its text is copied: paste it over the recipe on GitHub, then propose the change."
+          : "GitHub opens with the recipe filled in: propose it there.",
+      ),
+      h(
+        "button",
+        {
+          class: "primary",
+          onclick: act(async () => {
+            if (r.paste)
+              await navigator.clipboard.writeText((await api<RecipePage>("recipe", { name: job.name })).text);
+            await api("link", { url: r.url });
+          }),
+        },
+        "Open GitHub",
       ),
     );
-    if (job.error) box.append(h("p", { class: "error" }, job.error));
-    for (const note of r?.notes ?? []) box.append(h("p", { class: "warn-text" }, note));
-    if (r?.commands && job.kind === "test") box.append(h("p", {}, `Commands: ${r.commands.join(", ")}`));
-    if (r?.files) box.append(h("details", {}, h("summary", {}, `${r.files.length} files`), code(r.files.join("\n"))));
-    if (r?.url)
-      box.append(
-        h(
-          "p",
-          {},
-          r.paste
-            ? "Its text is copied: paste it over the recipe on GitHub, then propose the change."
-            : "GitHub opens with the recipe filled in: propose it there.",
-        ),
-        h(
-          "button",
-          {
-            class: "primary",
-            onclick: act(async () => {
-              if (r.paste)
-                await navigator.clipboard.writeText((await api<RecipePage>("recipe", { name: job.name })).text);
-              await api("link", { url: r.url });
-            }),
-          },
-          "Open GitHub",
-        ),
-      );
-  }
   if (job.log.length > 0) {
-    const log = code(job.log.join("\n"));
-    box.append(h("details", { open: job.status === "failed" }, h("summary", {}, "Log"), log));
-    requestAnimationFrame(() => (log.scrollTop = log.scrollHeight));
+    box.append(logBox(job.log, reading || job.status === "failed").el);
   }
   return box;
 }
 
 function appView(name: string): View {
   const head = h("section", { class: "app-head" });
-  const jobs = h("div");
+  const jobs = jobPanel();
   const change = h("div");
   const settings = h("div");
   const recipe = h(
@@ -545,9 +621,8 @@ function appView(name: string): View {
     h("h2", { class: "section" }, "Recipe"),
     h("p", { class: "muted" }, "Loading…"),
   );
-  const el = h("div", { class: "page" }, head, jobs, change, settings, recipe);
+  const el = h("div", { class: "page" }, head, jobs.el, change, settings, recipe);
   let headKey = "";
-  let jobKey = "";
   let recipeKey = "";
 
   function drawHead(item: AppItem): void {
@@ -845,11 +920,7 @@ function appView(name: string): View {
         if (item.installed !== undefined && !settings.contains(document.activeElement)) drawSettings(item);
         else if (item.installed === undefined) settings.replaceChildren();
       }
-      const nextJob = JSON.stringify(job);
-      if (nextJob !== jobKey) {
-        jobKey = nextJob;
-        jobs.replaceChildren(...(job ? [jobBox(job)] : []));
-      }
+      jobs.update(job);
       const nextRecipe = JSON.stringify([
         item.origin,
         item.recipeChanged,
@@ -888,8 +959,7 @@ function editorView(name: string | undefined, text: string): View {
         (error: Error) => toast(error.message, "bad"),
       ),
   );
-  const jobs = h("div");
-  let jobKey = "";
+  const jobs = jobPanel();
 
   /** The name the recipe gives itself is the file's. */
   async function save(): Promise<string> {
@@ -943,15 +1013,11 @@ function editorView(name: string | undefined, text: string): View {
         ),
         h("button", { class: "primary", onclick: act(async () => api("install", { name: await save() })) }, "Install"),
       ),
-      jobs,
+      jobs.el,
       h("div", { class: "code editor-box" }, editor.el),
     ),
     update() {
-      const job = name === undefined ? undefined : jobOf(name);
-      const next = JSON.stringify(job);
-      if (next === jobKey) return;
-      jobKey = next;
-      jobs.replaceChildren(...(job ? [jobBox(job)] : []));
+      jobs.update(name === undefined ? undefined : jobOf(name));
     },
     async leave() {
       if (editor.text() === saved) return true;
@@ -1015,7 +1081,8 @@ async function newRecipe(): Promise<void> {
 
 /** A draft being written: its progress, then the editor. */
 function waitView(id: number): View {
-  const el = h("div", { class: "page" });
+  const jobs = jobPanel();
+  const el = h("div", { class: "page" }, jobs.el);
   let moved = false;
   return {
     el,
@@ -1026,7 +1093,7 @@ function waitView(id: number): View {
         moved = true;
         for (const note of job.result.notes ?? []) toast(note, "bad");
         void show(editorView(undefined, job.result.text));
-      } else el.replaceChildren(jobBox(job));
+      } else jobs.update(job);
     },
   };
 }
