@@ -97,7 +97,7 @@ export class Chef {
     this.#sandbox = new Sandbox({ ...places, work: join(paths.cache, "work") });
   }
 
-  /** What the sandbox needs that isn't here, in words: the site's recipes don't run until it is. */
+  /** What the sandbox needs that isn't here, in words: no recipe runs until it is. */
   async missing(): Promise<string[]> {
     return await this.#sandbox.missing();
   }
@@ -136,7 +136,6 @@ export class Chef {
         onLog: lines(watch),
         signal: watch.signal,
         timeoutMs: 60_000,
-        trusted: recipe.origin === "own",
       }),
     );
     if (description.name !== recipe.name)
@@ -152,7 +151,6 @@ export class Chef {
       onLog: lines(watch),
       signal: watch.signal,
       timeoutMs: 60_000,
-      trusted: recipe.origin === "own",
     })) as { version?: unknown };
     if (!isVersion(version)) throw new Error(`The recipe of ${name} found no version`);
     this.store.setLatest(name, version);
@@ -164,7 +162,6 @@ export class Chef {
     const recipe = this.#recipe(name);
     const { versions } = (await this.#sandbox.run(recipe.path, { ask: "versions", page }, (answer) => answer, {
       timeoutMs: 60_000,
-      trusted: recipe.origin === "own",
     })) as { versions?: unknown };
     return Array.isArray(versions) ? versions.filter(isVersion).slice(0, 200) : [];
   }
@@ -289,8 +286,7 @@ export class Chef {
     const recipe = this.#recipe(name);
     const description = await this.describe(recipe, watch);
     const wanted = version ?? (await this.latest(name, watch));
-    // in the sandbox even when it's the user's own: what others would get
-    const { build } = await this.#build({ ...recipe, origin: "site" }, description, wanted, watch, async () => false);
+    const { build } = await this.#build(recipe, description, wanted, watch, async () => false);
     return build;
   }
 
@@ -331,7 +327,7 @@ export class Chef {
         };
         return { build, isNew: await keep(out, build) };
       },
-      { onLog: lines(watch), signal: watch.signal, trusted: recipe.origin === "own" },
+      { onLog: lines(watch), signal: watch.signal },
     );
   }
 

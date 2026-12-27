@@ -29,9 +29,10 @@ export default defineRecipe({
 Loading the file, `version()`, `versions()` and `build()` all run in a separate process under
 `@anthropic-ai/sandbox-runtime` (bubblewrap, Seatbelt, a separate Windows account). It sees the system's programs, its
 own work folder and the internet. It doesn't see the home folder, other local services, the home network or the
-environment. If the sandbox can't start, site recipes are refused: there is no unsandboxed fallback.
+environment. If the sandbox can't start, no recipe runs: there is no way around it.
 
-The owner's own recipes are trusted code, and run without it unless tested.
+The owner's own recipes too, with no switch to turn it off: many start as a copy of a stranger's, and a switch is what a
+bad recipe would ask for. If one ever needs local files, let it read a named folder instead.
 
 The sandbox covers the build only. **An installed app runs with all the user's rights.**
 

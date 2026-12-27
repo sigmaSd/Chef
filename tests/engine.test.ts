@@ -1,6 +1,7 @@
 import { scratch } from "./_env.ts";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
@@ -185,4 +186,33 @@ test("engine: a setup goes to another computer", async () => {
   const setup = chef.exportSetup();
   expect(chef.importSetup(setup)).toContainEqual({ name: "fragile", version: "1.0" });
   expect(() => chef.importSetup("{}")).toThrow("isn't a list");
+});
+
+test("engine: the user's own recipe is sandboxed as any other", async () => {
+  const mine = mkdtempSync(join(homedir(), ".chef-engine-test-"));
+  try {
+    const secret = join(mine, "key");
+    writeFileSync(secret, "the key");
+    const reads = `import { readFileSync } from "node:fs";
+import { defineRecipe } from "chef";
+export default defineRecipe({
+  name: "nosy",
+  bin: ["nosy"],
+  version: () => {
+    try {
+      readFileSync(${JSON.stringify(secret)});
+      return "read";
+    } catch {
+      return "hidden";
+    }
+  },
+  build: () => {},
+});
+`;
+    chef.library.write("nosy", "own", reads);
+    expect(await chef.latest("nosy")).toBe("hidden");
+  } finally {
+    rmSync(mine, { recursive: true, force: true });
+    chef.library.remove("nosy", "own");
+  }
 });

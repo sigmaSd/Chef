@@ -31,8 +31,6 @@ export type RunOptions = {
   onLog?: (text: string) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** The user's own recipe: their code, run as any program of theirs, outside the sandbox. */
-  trusted?: boolean;
 };
 
 const windows = process.platform === "win32";
@@ -174,9 +172,9 @@ export class Sandbox {
     recipe: string,
     ask: Ask,
     use: (answer: unknown, work: string) => T | Promise<T>,
-    { onLog, signal, timeoutMs = 15 * 60_000, trusted = false }: RunOptions = {},
+    { onLog, signal, timeoutMs = 15 * 60_000 }: RunOptions = {},
   ): Promise<T> {
-    if (!trusted) await (this.#ready ??= this.#start());
+    await (this.#ready ??= this.#start());
     const work = mkdtempSync(join(this.#places.work, "run-"));
     try {
       // its own copy: the original's folder stays out of sight
@@ -185,7 +183,7 @@ export class Sandbox {
       writeFileSync(join(work, "package.json"), '{ "type": "module" }'); // see packageOf's use
       const job = join(work, "job.json");
       writeFileSync(job, JSON.stringify({ ...ask, recipe: copy, work, api: this.#places.api }));
-      await this.#spawn(work, job, { onLog, signal, timeoutMs, trusted });
+      await this.#spawn(work, job, { onLog, signal, timeoutMs });
       const answer = JSON.parse(readFileSync(join(work, "answer.json"), "utf8")) as { ok?: unknown; error?: unknown };
       if (answer.error !== undefined) throw new Error(String(answer.error));
       return await use(answer.ok, work);
@@ -227,10 +225,8 @@ export class Sandbox {
     return { argv, env: clean };
   }
 
-  async #spawn(work: string, job: string, { onLog, signal, timeoutMs, trusted }: RunOptions): Promise<void> {
-    const { argv, env } = trusted
-      ? { argv: [this.#places.node, this.#places.runner, job], env: { ...process.env, ...vars } }
-      : await this.#confined(work, job, signal);
+  async #spawn(work: string, job: string, { onLog, signal, timeoutMs }: RunOptions): Promise<void> {
+    const { argv, env } = await this.#confined(work, job, signal);
     const child = spawn(argv[0]!, argv.slice(1), { cwd: work, env, stdio: ["ignore", "pipe", "pipe"], signal });
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     let tail = "";
@@ -248,7 +244,7 @@ export class Sandbox {
         throw new Error(`The recipe stopped without an answer (${code ?? "killed"}): ${said(tail)}`);
     } finally {
       clearTimeout(timer);
-      if (!trusted) SandboxManager.cleanupAfterCommand();
+      SandboxManager.cleanupAfterCommand();
     }
   }
 

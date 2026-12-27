@@ -181,13 +181,11 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
     for (const note of notes) warn(paint("yellow", `  ! ${note}`));
   }
 
-  /** The sandbox runs the site's recipes: says what it lacks before anything else fails for it. */
+  /** Recipes only run in the sandbox: says what it lacks before anything else fails for it. */
   async function needSandbox(): Promise<void> {
     const missing = await chef.missing();
     if (missing.length > 0)
-      throw new Error(
-        `The site's recipes run in a sandbox, which can't start here:\n  ${missing.join("\n  ")}\n${sandboxHelp()}`,
-      );
+      throw new Error(`Recipes run in a sandbox, which can't start here:\n  ${missing.join("\n  ")}\n${sandboxHelp()}`);
   }
 
   switch (command) {
@@ -253,8 +251,8 @@ export async function runCli(chef: Chef, argv: string[]): Promise<number> {
       if (positionals.length === 0) throw new UsageError("chef install <name>");
       for (const target of positionals) {
         const { name, version } = split(target);
+        await needSandbox();
         if (!chef.library.find(name)) {
-          await needSandbox();
           await chef.site.refresh(stop.signal);
           const published = chef.site.find(name);
           if (!published) throw new Error(`There is no recipe "${name}". Try: chef search`);
