@@ -877,7 +877,7 @@ function appView(name: string): View {
           h(
             "button",
             {
-              class: "plain",
+              class: item.installed === undefined ? "bad" : "",
               onclick: act(async () => {
                 const answer = await dialog(
                   item.installed === undefined ? `Delete your copy of "${name}"?` : "Go back to the site's recipe?",
@@ -898,7 +898,7 @@ function appView(name: string): View {
           h(
             "button",
             {
-              class: "plain bad",
+              class: "bad",
               onclick: act(async () => {
                 const answer = await dialog(
                   `Delete the recipe "${name}"?`,
