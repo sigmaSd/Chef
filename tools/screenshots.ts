@@ -1,7 +1,7 @@
 // Screenshots of the app's pages, for the README and the release notes: Electron offscreen (no window shown),
 // light and/or dark, at 2× for sharp text. The app runs on sample data (started with --dev --no-window on
 // scratch folders), and this opens its pages with the printed link.
-//   electron tools/screenshots.ts '<link with ?k=…>' [out-dir]
+//   electron tools/screenshots.ts '<link with ?k=…>' [out-dir] [name…]     (all the shots without a name)
 // Only the page is captured, not the window's buttons around it. Paths of the scratch folders are rewritten
 // to a plausible home folder in the page first. Edit SHOTS for the release at hand.
 // No top-level await before app is ready: Electron's ESM entry would hang (app.whenReady().then(main)).
@@ -30,6 +30,14 @@ const SHOTS: Shot[] = [
       setTimeout(() => [...document.querySelectorAll(".row-text")].find((r) => r.textContent.startsWith("ripgrep-all")).click(), 300)`,
   },
   {
+    // needs the site's recipe copied into the sample data's config/recipes
+    name: "own-copy",
+    path: "/",
+    theme: "dark",
+    before: `${tab("Installed")};
+      setTimeout(() => [...document.querySelectorAll(".row-text")].find((r) => r.textContent.startsWith("ripgrep-all")).click(), 300)`,
+  },
+  {
     name: "editor",
     path: "/",
     theme: "dark",
@@ -44,7 +52,7 @@ const WIDTH = 1000,
 const SCRATCH = process.env.CHEF_HOME ?? tmpdir(); // where the sample data lives
 const SAMPLE_HOME = "/home/alex/chef"; // what readers see instead
 
-const [link, out = "docs/screenshots"] = process.argv
+const [link, out = "docs/screenshots", ...names] = process.argv
   .slice(2)
   .filter((a) => !a.startsWith("-") && !a.endsWith("screenshots.ts"));
 if (!link?.includes("?k=")) {
@@ -53,11 +61,16 @@ if (!link?.includes("?k=")) {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Every text in the page with the scratch folder's path replaced by SAMPLE_HOME. */
-const hidePaths = `(() => {
+/** Every text in the page with the scratch folder's path replaced by SAMPLE_HOME, also what the page draws later. */
+const hidePaths = `(() => { const hide = () => {
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; (n = w.nextNode()); ) n.nodeValue = n.nodeValue.replaceAll(${JSON.stringify(SCRATCH)}, ${JSON.stringify(SAMPLE_HOME)});
   for (const i of document.querySelectorAll("input")) i.value = i.value.replaceAll(${JSON.stringify(SCRATCH)}, ${JSON.stringify(SAMPLE_HOME)});
+  };
+  hide();
+  // setting a text without the path again would call this for ever: only when one is there
+  new MutationObserver(() => document.body.textContent.includes(${JSON.stringify(SCRATCH)}) && hide())
+    .observe(document.body, { childList: true, characterData: true, subtree: true });
 })()`;
 
 async function main() {
@@ -71,13 +84,14 @@ async function main() {
   win.setContentSize(WIDTH * ZOOM, HEIGHT * ZOOM); // the constructor clamps the size to the screen's
   await win.loadURL(link); // the ?k= key becomes the guard's cookie in this session
   const origin = new URL(link).origin;
-  for (const shot of SHOTS) {
+  for (const shot of SHOTS.filter((s) => !names.length || names.includes(s.name))) {
     nativeTheme.themeSource = shot.theme; // the page's prefers-color-scheme
     await win.loadURL(new URL(shot.path, origin).href);
     await sleep(1500); // data loaded, fonts and transitions settled
     if (shot.before) await win.webContents.executeJavaScript(shot.before);
     await sleep(shot.before ? 3000 : 0);
     await win.webContents.executeJavaScript(hidePaths);
+    await sleep(300); // drawn
     const image = await win.webContents.capturePage();
     const file = join(out, `${shot.name}.jpg`); // JPEG keeps the repository small; .png for the README if preferred
     writeFileSync(file, image.toJPEG(88));

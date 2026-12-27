@@ -1,6 +1,6 @@
 {
   "name": "chef",
-  "version": "0.200.2",
+  "version": "0.200.3",
   "private": true,
   "description": "Installs the programs no package manager carries, from small TypeScript recipes",
   "homepage": "https://github.com/sigmaSd/Chef",
