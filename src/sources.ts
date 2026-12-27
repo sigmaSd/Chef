@@ -27,6 +27,20 @@ export const github = {
     const release = await json(`https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
     return (release as { assets: { name: string }[] }).assets.map((a) => a.name);
   },
+  /** What most recipes say of a project, to spread in one: its page, its versions and their notes. */
+  project(repo: string): {
+    homepage: string;
+    version: () => Promise<string | undefined>;
+    versions: (options: { page: number }) => Promise<string[]>;
+    changelog: (version: string) => string;
+  } {
+    return {
+      homepage: `https://github.com/${repo}`,
+      version: () => github.latest(repo),
+      versions: (options) => github.releases(repo, options),
+      changelog: (version) => `https://github.com/${repo}/releases/tag/${encodeURIComponent(version)}`,
+    };
+  },
   /** What the project says it is. */
   async about(repo: string): Promise<string> {
     return ((await json(`https://api.github.com/repos/${repo}`)) as { description?: string | null }).description ?? "";

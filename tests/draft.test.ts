@@ -77,7 +77,7 @@ test("draft: names from the internet stay text in the recipe", async () => {
     // the recipe's text run with stand-ins: nothing of the names may run as code
     const recipe = runInNewContext(`let result; ${js}; result`, {
       defineRecipe: (r: unknown) => r,
-      github: { asset: (...a: string[]) => a[2] },
+      github: { asset: (...a: string[]) => a[2], project: () => ({}) },
       pick: (_: string, choices: Record<string, string>) => choices["linux-x64"],
       fetchAndExtract: (url: string) => calls.push(url),
       process: {

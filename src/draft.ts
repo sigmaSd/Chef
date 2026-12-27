@@ -206,12 +206,9 @@ const repo = ${q(repo)};
 export default defineRecipe({
   name: ${q(name)},
   description: ${q(project.description)},
-  homepage: \`https://github.com/\${repo}\`,
+  ...github.project(repo),
   bin: ${list((singles && !archives) || renamed !== undefined ? [name] : chosen)},
   platforms: ${list(platforms)},
-  version: () => github.latest(repo),
-  versions: ({ page }) => github.releases(repo, { page }),
-  changelog: (version) => \`https://github.com/\${repo}/releases/tag/\${version}\`,
   build: async ({ version, platform, out }) => {
 ${steps.map((line) => `    ${line}`).join("\n")}
   },
