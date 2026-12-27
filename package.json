@@ -1,0 +1,23 @@
+{
+  "name": "chef",
+  "version": "0.200.0",
+  "private": true,
+  "description": "Installs the programs no package manager carries, from small TypeScript recipes",
+  "homepage": "https://github.com/sigmaSd/Chef",
+  "license": "MIT",
+  "author": "sigmaSd",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.84"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "electron": "45.8.2",
+    "typescript": "^7.1.2",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=24.11"
+  },
+  "packageManager": "pnpm@12.11.2"
+}

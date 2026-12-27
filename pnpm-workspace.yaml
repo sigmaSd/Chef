@@ -1,0 +1,29 @@
+# pnpm's settings for this project (supply-chain safety):
+# - a version published less than 3 days ago is not installed (time for a bad release to be caught);
+# - dependencies' install scripts don't run unless allowed here — none is needed (Electron fetches its
+#   runtime on first use).
+minimumReleaseAge: 4320
+allowBuilds:
+  electron-winstaller: false # Windows Squirrel installers: not used (NSIS)
+
+# Vite+ bundles Vite and Vitest: packages asking for them get those same copies (vp toolchain lists them)
+overrides:
+  vite@*: "catalog:"
+  vitest@*: "catalog:"
+catalog:
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
+  vitest: 5.1.2 # the one vite-plus bundles (vp toolchain vitest)
+peerDependencyRules:
+  allowAny:
+    - vite
+  allowedVersions:
+    vite: "*"
+
+updateConfig:
+  ignoreDependencies:
+    - "@types/node" # describes the Node inside Electron: moves only when Electron's does
+    # Vite+ and the Vite and Vitest it bundles move together, with `vp migrate`
+    - vite-plus
+    - vite
+    - vitest

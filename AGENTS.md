@@ -1,0 +1,3 @@
+- Don't format code (no `vp check --fix`, no `vp fmt`): the pre-commit hook does it. Check with `vp lint` and `vp test`.
+- Read docs/design.md before changing what a recipe may do, where files go, or the sandbox.
+- A recipe is a stranger's code: nothing it returns or writes is trusted until src/ has checked it.

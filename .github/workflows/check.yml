@@ -1,0 +1,48 @@
+# Every push and pull request: format, lint, types (vp check, once), then the tests on Linux, Windows and macOS. The
+# sandbox's tests are among them, with a recipe that tries to get out: a system where it does must fail here.
+name: Check
+on:
+  push:
+    branches: [master, node-electron]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (pnpm version: package.json packageManager)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: runner.os == 'Linux'
+        run: pnpm exec vp check
+      - name: What the sandbox needs (Linux)
+        if: runner.os == 'Linux'
+        # Ubuntu lets only the programs it knows make user namespaces, which bubblewrap is built on
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: What the sandbox needs (Windows)
+        if: runner.os == 'Windows'
+        # the account recipes run as; without the step that would let it read the user's profile
+        run: pnpm exec srt windows-install --skip-profile-grant
+      - name: Fetch Electron's runtime
+        run: |
+          ELECTRON_RUN_AS_NODE=1 pnpm exec electron -e "console.log(process.versions.node)"
+      - run: pnpm exec vp test
