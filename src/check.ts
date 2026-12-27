@@ -23,6 +23,7 @@ const COMMAND = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 
 export function isRecipeName(name: string): boolean {
+  if (name === "chef") return false; // its own command
   return NAME.test(name) && !name.endsWith(".") && !name.includes("..") && !WINDOWS_RESERVED.test(name);
 }
 

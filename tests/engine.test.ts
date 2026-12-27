@@ -64,10 +64,13 @@ test("engine: installs from the site, runs, updates, goes back, uninstalls", asy
   expect(run("greet")).toBe("greet 2.0/beta@3");
   expect(chef.item("greet")).toMatchObject({ installed: "2.0/beta@3", previous: "1.0", latest: "1.0" });
 
+  chef.store.setLatest("greet", "2.0/beta@3");
   await chef.rollback("greet");
   expect(run("greet")).toBe("greet 1.0");
+  expect(chef.item("greet")).toMatchObject({ pinned: "1.0", hasUpdate: false }); // or "update all" would undo it
   await chef.rollback("greet");
   expect(run("greet")).toBe("greet 2.0/beta@3");
+  expect(chef.item("greet").pinned).toBeUndefined();
 
   await chef.install("greet", { version: "3.0" });
   expect(readdirSync(join(places.apps, "greet"))).toHaveLength(2); // the one in use, the one before

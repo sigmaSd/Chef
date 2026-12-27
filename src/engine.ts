@@ -355,7 +355,7 @@ export class Chef {
     }
   }
 
-  /** Goes back to the version before. */
+  /** Goes back to the version before, and stays there: the next "update all" would bring the other one back. */
   async rollback(name: string): Promise<Installed> {
     return await this.#alone(name, async () => {
       const before = this.store.current(name);
@@ -363,6 +363,8 @@ export class Chef {
       if (!build || !existsSync(join(this.paths.apps, name, build.folder)))
         throw new Error(`${name} has no version to go back to`);
       this.store.use(build);
+      const newest = this.store.latest(name)?.version === build.version;
+      this.store.choose(name, { ...this.store.choices(name), pinned: newest ? undefined : build.version });
       return { build, notes: this.#place(build, before) };
     });
   }

@@ -8,6 +8,20 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  pack: {
+    // api.mjs is what recipes import as "chef"; runner.mjs runs them
+    entry: { cli: "app/cli.ts", runner: "src/runner.ts", api: "src/api.ts" },
+    outDir: "dist/app",
+    format: "esm",
+    platform: "node",
+    target: "node24",
+    clean: true,
+    dts: false,
+    // dependencies bundled in: the package needs no node_modules (Electron itself is the runtime)
+    deps: { alwaysBundle: [/.*/], neverBundle: ["electron"], onlyBundle: false },
+    // srt's helper programs, which can't be bundled
+    copy: [{ from: "node_modules/@anthropic-ai/sandbox-runtime/vendor", to: "dist/app" }],
+  },
   fmt: {
     printWidth: 120,
     ignorePatterns: ["app/ui/dist/**", "dist/**", "pnpm-lock.yaml", "*.md"],
