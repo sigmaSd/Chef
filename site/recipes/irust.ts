@@ -20,5 +20,10 @@ export default defineRecipe({
     const program = join(out, platform.startsWith("windows") ? "irust.exe" : "irust");
     await download(github.asset(repo, version, file), program);
     chmodSync(program, 0o755);
+    await download(
+      `https://raw.githubusercontent.com/${repo}/cff9d6e91dcf015e22ca256bb4b4bc0dfdd858eb/distro/io.github.sigmasd.IRust.svg`,
+      join(out, "irust.svg"),
+    );
   },
+  desktop: { name: "IRust", comment: "Rust REPL", categories: ["Development"], icon: "irust.svg", terminal: true },
 });
