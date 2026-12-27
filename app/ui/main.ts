@@ -993,6 +993,13 @@ async function menu(): Promise<void> {
       },
       label,
     );
+  const check = (label: string, on: boolean, work: () => unknown) => {
+    const button = item(label, work);
+    button.setAttribute("role", "menuitemcheckbox");
+    button.setAttribute("aria-checked", String(on));
+    button.title = "Chef looks for updates every hour and tells you of new ones";
+    return button;
+  };
   const box = h(
     "div",
     { class: "menu", role: "menu" },
@@ -1001,7 +1008,9 @@ async function menu(): Promise<void> {
       if ((await api<{ saved: boolean }>("export")).saved) toast("Saved");
     }),
     item("Import programs…", importPrograms),
+    check("Keep running when closed", state.background, () => api("background", { on: !state.background })),
     item("Report a problem", () => api("link", { url: "https://github.com/sigmaSd/Chef/issues" })),
+    item("Quit", () => api("quit")),
   );
   document.body.append(box);
   box.querySelector("button")!.focus();
@@ -1054,6 +1063,14 @@ document.addEventListener("keydown", (event) => {
     search.select();
   }
 });
+
+// a notification was clicked (shell/electron/main.ts)
+const fromAddress = () => {
+  if (location.hash !== "#updates") return;
+  history.replaceState(null, "", "/");
+  void go("updates");
+};
+addEventListener("hashchange", fromAddress);
 
 const events = new EventSource("/api/events");
 events.addEventListener("message", (event) => {

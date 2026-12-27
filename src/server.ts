@@ -62,6 +62,8 @@ export type State = {
   needs: Need[];
   checkedAt: number | undefined;
   update: { version: string; kind: "ready" | "out" } | undefined;
+  /** Closing the window leaves Chef running. */
+  background: boolean;
 };
 
 export type RecipePage = {
@@ -78,6 +80,10 @@ export type Shell = {
   installUpdate: () => void;
   saveFile: (name: string, text: string) => Promise<boolean>;
   openFile: () => Promise<string | undefined>;
+  /** The user has the window before them, or could. */
+  isOpen: () => boolean;
+  notify: (title: string, text: string) => void;
+  quit: () => void;
 };
 
 export type ServerOptions = {
@@ -99,8 +105,8 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-/** The window can stay open for days. */
-const CHECK_EVERY = 6 * 60 * 60 * 1000;
+/** The window can stay open, or closed with Chef in the background, for days. */
+const CHECK_EVERY = 60 * 60 * 1000;
 
 class BadRequest extends Error {}
 
@@ -119,7 +125,7 @@ export class Server {
     this.#o = options;
   }
 
-  /** Reads what the computer lacks, and looks for updates, now and every few hours; without waiting. */
+  /** Reads what the computer lacks, and looks for updates, now and every hour; without waiting. */
   start(): void {
     void this.#readNeeds();
     this.check();
@@ -142,8 +148,26 @@ export class Server {
     this.#work("", "check", async (watch) => {
       const failed = await this.#o.chef.checkUpdates(watch);
       this.#checkedAt = Date.now();
+      this.#tellUpdates();
       return { notes: failed.map((f) => `${f.name}: ${f.error}`) };
     });
+  }
+
+  /** Tells once of each new update, when no window shows it. */
+  #tellUpdates(): void {
+    const { chef, shell } = this.#o;
+    const updates = chef
+      .items()
+      .filter((i) => i.installed !== undefined && i.hasUpdate)
+      .map((i) => ({ name: i.name, version: i.latest!, key: `${i.name}@${i.latest}` }));
+    const told = new Set(chef.store.told);
+    const news = updates.filter((u) => !told.has(u.key));
+    if (chef.store.background && news.length > 0 && !shell.isOpen()) {
+      const [first] = news;
+      if (news.length === 1) shell.notify(`${first!.name} ${first!.version} is out`, "Click to update it in Chef.");
+      else shell.notify(`${news.length} updates`, news.map((u) => u.name).join(", "));
+    }
+    chef.store.told = updates.map((u) => u.key); // only what is still to do, so the list stays short
   }
 
   async #readNeeds(): Promise<void> {
@@ -230,6 +254,7 @@ export class Server {
       needs: this.#needs,
       checkedAt: this.#checkedAt,
       update: this.#update,
+      background: chef.store.background,
     };
   }
 
@@ -381,6 +406,12 @@ export class Server {
       case "needs":
         await this.#readNeeds();
         break;
+      case "background":
+        chef.store.background = body.on === true;
+        break;
+      case "quit":
+        shell.quit();
+        return {};
       case "install-update":
         shell.installUpdate();
         return {};

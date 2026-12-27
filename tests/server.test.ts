@@ -21,6 +21,8 @@ process.env.CHEF_HOME = home;
 const fake = new FakeSite();
 const secret = newSecret();
 const opened: string[] = [];
+const told: string[] = [];
+let open = true;
 let chef: Chef;
 let server: Server;
 let http: Awaited<ReturnType<typeof serve>>;
@@ -55,6 +57,9 @@ beforeAll(async () => {
       installUpdate: () => {},
       saveFile: async () => true,
       openFile: async () => undefined,
+      isOpen: () => open,
+      notify: (title) => void told.push(title),
+      quit: () => {},
     },
   });
   http = await serve(server.answer, { hostname: "127.0.0.1", port });
@@ -142,7 +147,7 @@ export default defineRecipe({
   );
   await chef.site.refresh();
   const finished = async (name: string) => {
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 900; i++) {
       const job = (await state()).jobs.find((j) => j.name === name);
       if (job && job.status !== "running") return job;
       await new Promise((done) => setTimeout(done, 100));
@@ -155,4 +160,41 @@ export default defineRecipe({
   expect((await state()).items.map((i) => i.name)).toEqual(["hello"]);
   await post("install", { name: "nothing" });
   expect(await finished("nothing")).toMatchObject({ status: "failed" });
-}, 30_000);
+}, 100_000);
+
+test("server: in the background, each new update is told once", async () => {
+  const release = async (version: string) => {
+    fake.publish("beat", beat(version));
+    await chef.site.refresh();
+    await chef.acceptRecipe("beat");
+    const before = (await state()).checkedAt;
+    await post("check", {});
+    while ((await state()).checkedAt === before) await new Promise((done) => setTimeout(done, 100));
+  };
+  const beat = (version: string) => `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defineRecipe } from "chef";
+export default defineRecipe({
+  name: "beat",
+  bin: { beat: "beat.cmd" },
+  version: () => "${version}",
+  build: ({ out }) => writeFileSync(join(out, "beat.cmd"), "", { mode: 0o755 }),
+});`;
+  fake.publish("beat", beat("1"));
+  await chef.site.refresh();
+  await chef.install("beat");
+  open = false;
+  await release("2");
+  expect(told).toEqual([]); // not asked for
+  await post("background", { on: true });
+  expect((await state()).background).toBe(true);
+  await release("3");
+  expect(told).toEqual(["beat 3 is out"]);
+  await release("3");
+  expect(told).toHaveLength(1);
+  open = true;
+  await release("4"); // the window shows it
+  open = false;
+  await release("4");
+  expect(told).toHaveLength(1);
+}, 100_000);

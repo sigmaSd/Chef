@@ -56,6 +56,10 @@ const said = (tail: string) =>
 // Electron as plain Node; and fetch() through srt's proxy, or the user's own
 const vars = { ELECTRON_RUN_AS_NODE: "1", NODE_USE_ENV_PROXY: "1" };
 
+// Node otherwise looks at every folder above a file, to follow links: Windows keeps the user's own from the sandbox, and
+// Chef's folders are in there
+const NODE_OPTIONS = windows ? ["--preserve-symlinks", "--preserve-symlinks-main"] : [];
+
 // What of the system a recipe may read. Linux: everything is hidden but this; no /home, /run (sockets), /mnt, /var.
 const LINUX_READABLE = [
   "/usr",
@@ -203,7 +207,7 @@ export class Sandbox {
     job: string,
     signal?: AbortSignal,
   ): Promise<{ argv: string[]; env: NodeJS.ProcessEnv }> {
-    const run = [this.#places.node, this.#places.runner, job].map(quote).join(" ");
+    const run = [this.#places.node, ...NODE_OPTIONS, this.#places.runner, job].map(quote).join(" ");
     const command = windows
       ? `${Object.entries(vars)
           .map(([k, v]) => `set "${k}=${v}"&& `)

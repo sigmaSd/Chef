@@ -67,6 +67,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS latest (app TEXT PRIMARY KEY, version TEXT NOT NULL, checked_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS edits (app TEXT PRIMARY KEY, base TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS descriptions (recipe_hash TEXT PRIMARY KEY, description TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
   }
 
@@ -195,6 +196,33 @@ export class Store {
 
   setDescription(recipeHash: string, description: Description): void {
     this.#db.prepare("INSERT OR REPLACE INTO descriptions VALUES (?, ?)").run(recipeHash, JSON.stringify(description));
+  }
+
+  /** Chef keeps running when its window is closed, and tells of new updates. */
+  get background(): boolean {
+    return this.#setting("background") === "yes";
+  }
+
+  set background(on: boolean) {
+    this.#set("background", on ? "yes" : "no");
+  }
+
+  /** The updates the user was told of, as name@version. */
+  get told(): string[] {
+    return JSON.parse(this.#setting("told") ?? "[]") as string[];
+  }
+
+  set told(updates: string[]) {
+    this.#set("told", JSON.stringify(updates));
+  }
+
+  #setting(name: string): string | undefined {
+    const row = this.#db.prepare("SELECT value FROM settings WHERE name = ?").get(name);
+    return row && String(row.value);
+  }
+
+  #set(name: string, value: string): void {
+    this.#db.prepare("INSERT OR REPLACE INTO settings VALUES (?, ?)").run(name, value);
   }
 
   #transaction(work: () => void): void {

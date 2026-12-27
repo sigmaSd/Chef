@@ -664,3 +664,13 @@ dialog form {
     overflow-wrap: anywhere;
   }
 }
+.menu [role="menuitemcheckbox"]::after {
+  content: "";
+  float: right;
+  width: 1em;
+  margin-left: 14px;
+}
+.menu [role="menuitemcheckbox"][aria-checked="true"]::after {
+  content: "✓";
+  color: var(--accent);
+}

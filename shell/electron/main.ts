@@ -4,7 +4,7 @@
 // --dev prints a link that opens the page in a browser; --no-window starts without a window (tests, screenshots).
 // CHEF_USERDATA moves Electron's own files.
 
-import { app, type BrowserWindow, dialog, Menu, session, shell } from "electron";
+import { app, type BrowserWindow, dialog, Menu, Notification, session, shell } from "electron";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -25,6 +25,7 @@ const DEV = process.argv.includes("--dev");
 const NO_WINDOW = process.argv.includes("--no-window");
 
 cleanEnv(process.env);
+app.setAppUserModelId("io.github.sigmasd.chef"); // Windows shows no notification without it
 if (process.env.CHEF_USERDATA) app.setPath("userData", process.env.CHEF_USERDATA);
 // GNOME's Wayland gets a harmless line every few frames otherwise ("buggy presentation feedback")
 if (app.isPackaged) app.commandLine.appendSwitch("log-level", "3");
@@ -66,6 +67,27 @@ async function keptPort(): Promise<number> {
 }
 
 let window: BrowserWindow | undefined;
+let quitting = false;
+
+function show(): void {
+  if (window?.isMinimized()) window.restore();
+  window?.show();
+  window?.focus();
+}
+
+/** Kept while on screen: one that is collected no longer answers clicks. */
+const notices = new Set<Notification>();
+function notify(title: string, body: string, onClick: () => void): void {
+  if (!Notification.isSupported()) return;
+  const notice = new Notification({ title, body, icon: join(APP_DIR, "app", "icon.png") });
+  notices.add(notice);
+  notice.on("close", () => notices.delete(notice));
+  notice.on("click", () => {
+    notices.delete(notice);
+    onClick();
+  });
+  notice.show();
+}
 
 async function main(): Promise<void> {
   journal();
@@ -84,6 +106,7 @@ async function main(): Promise<void> {
 
   const port = await keptPort();
   const secret = newSecret();
+  const origin = `http://127.0.0.1:${port}`;
   const server = new Server({
     chef,
     version: app.getVersion(),
@@ -109,10 +132,16 @@ async function main(): Promise<void> {
           : await dialog.showOpenDialog(options);
         return filePaths[0] === undefined ? undefined : readFileSync(filePaths[0], "utf8");
       },
+      isOpen: () => window?.isVisible() ?? false,
+      notify: (title, text) =>
+        notify(title, text, () => {
+          show();
+          void window?.loadURL(`${origin}/#updates`); // the same page: only its address changes
+        }),
+      quit: () => app.quit(),
     },
   });
   const http = await serve(server.answer, { hostname: "127.0.0.1", port });
-  const origin = `http://127.0.0.1:${port}`;
   await windows.cookies.set({ url: origin, name: cookieName(port), value: secret, httpOnly: true, sameSite: "strict" });
   server.start();
   watchUpdates(
@@ -122,6 +151,7 @@ async function main(): Promise<void> {
 
   let stopped = false;
   app.on("before-quit", (event) => {
+    quitting = true;
     if (stopped) return;
     event.preventDefault();
     // what is under way ends or is dropped: an installed version is never half replaced (src/engine.ts)
@@ -137,10 +167,16 @@ async function main(): Promise<void> {
   if (DEV) console.log(`Chef: ${entryUrl(port, secret)}`);
   if (NO_WINDOW) return;
   window = createWindow(origin, join(APP_DIR, "app", "icon.png"));
-  app.on("second-instance", () => {
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+  let said = false;
+  window.on("close", (event) => {
+    if (quitting || !chef.store.background) return;
+    event.preventDefault();
+    window!.hide();
+    if (!said) notify("Chef keeps running", "It will tell you of new updates. Click to open it again.", show);
+    said = true; // once is enough
   });
+  app.on("second-instance", show);
+  app.on("activate", show);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
