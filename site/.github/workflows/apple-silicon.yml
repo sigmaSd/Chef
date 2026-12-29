@@ -19,6 +19,7 @@ jobs:
     name: macos-15
     runs-on: macos-15
     timeout-minutes: 120
+    continue-on-error: true # GitHub often has no machine to give, and drops the job; what really fails is told below
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,3 +33,20 @@ jobs:
           path: results
           if-no-files-found: ignore
           retention-days: 5
+  result:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - name: Fail if a machine came and a step failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          said=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq \
+            '.jobs[] | select(.name == "macos-15") | if (.runner_id // 0) == 0 then "no machine"
+              elif all(.steps[]; .conclusion == "success" or .conclusion == "skipped") then "fine" else "failed" end')
+          echo "macos-15: $said"
+          [ "$said" = "no machine" ] && echo "::notice::GitHub had no Apple silicon machine to give"
+          [ "$said" = "no machine" ] || [ "$said" = "fine" ]
