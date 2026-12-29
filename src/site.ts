@@ -1,5 +1,5 @@
 // The recipes people publish, as Chef reads them: an index (index.json) and the recipes' files next to it, made by the
-// checks of the recipes' repository (site/). Everything here comes from the internet: it is checked before use, and a
+// checks of the recipes' repository. Everything here comes from the internet: it is checked before use, and a
 // recipe's text must have the hash the index gives.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";

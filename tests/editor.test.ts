@@ -12,7 +12,7 @@ const whole = (code: string) =>
     .join("");
 
 test("highlight: the text comes out unchanged, for every recipe and for code half typed", () => {
-  const folder = new URL("../site/recipes/", import.meta.url);
+  const folder = new URL("./recipes/", import.meta.url);
   for (const file of readdirSync(folder)) {
     const text = readFileSync(new URL(file, folder), "utf8");
     expect(whole(text)).toBe(text);

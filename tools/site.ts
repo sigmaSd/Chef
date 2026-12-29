@@ -1,4 +1,4 @@
-// The checks of the recipes' repository (site/), run by its workflows:
+// The checks of the recipes' repository (sigmaSd/chef-recipes), run by its workflows:
 //
 //   node tools/site.ts build <repository> <results> [--only a,b] [--published <address>]
 //     Builds each recipe twice in the sandbox, on this system, and writes down what it makes. With --published, what that

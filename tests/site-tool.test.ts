@@ -62,7 +62,7 @@ test("site: what recipes say can't become part of the pages", () => {
 });
 
 test("site: every file in recipes/ is one", () => {
-  expect(recipesOf(fileURLToPath(new URL("../site/", import.meta.url))).length).toBeGreaterThan(18);
+  expect(recipesOf(fileURLToPath(new URL("./", import.meta.url))).map((r) => r.name)).toEqual(["hello", "hostile"]);
 });
 
 test("site: an author is their GitHub name, never the one in the commit", () => {

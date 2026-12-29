@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "paths": { "chef": ["./src/api.ts"] } // what recipes import, for the ones in tests/
   },
-  "include": ["app", "src", "tools", "tests", "shell", "vite.config.ts", "site"]
+  "include": ["app", "src", "tools", "tests", "shell", "vite.config.ts"]
 }
